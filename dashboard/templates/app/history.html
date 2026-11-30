@@ -18,7 +18,7 @@
             {%- for key, label in (('folder', 'Folder'), ('project', 'Project'), ('package', 'Package')) %}
             <div class="history-field">
                 <label for="history-{{ key }}">{{ label }}</label>
-                <input id="history-{{ key }}" name="{{ key }}" required maxlength="512" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="history-{{ key }}-suggestions">
+                <span class="clear-field"><input id="history-{{ key }}" name="{{ key }}" required maxlength="512" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="history-{{ key }}-suggestions"><button type="button" data-history-clear="{{ key }}" aria-label="Clear {{ label }}" hidden>×</button></span>
                 <div class="suggestions" data-history-suggestions="{{ key }}" hidden>
                     <ul id="history-{{ key }}-suggestions" role="listbox" aria-label="{{ label }} names" tabindex="-1" data-suggestion-list></ul>
                     <p class="inline-status" data-suggestion-status role="status"></p>

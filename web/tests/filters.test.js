@@ -238,6 +238,40 @@ test('mixing calendar and exact edits preserves each bound independently, includ
   assert.equal(dom.applied.at(-1).to, '2026-10-19T00:00:00.1234567+01:00');
 });
 
+test('each exact timestamp has a clear button; clearing one bound leaves it to the server default', t => {
+  const dom = setup(t, '?' + new URLSearchParams({ from: '2026-10-17T00:00:00Z', to: '2026-10-18T00:00:00Z' }));
+  const from = dom.get('#from'), clearFrom = dom.get('[data-clear-exact="from"]'), clearTo = dom.get('[data-clear-exact="to"]');
+  dom.open('created');
+  assert.equal(clearFrom.hidden, false, 'shown for a prefilled bound'); assert.equal(clearTo.hidden, false);
+  clearFrom.click();
+  assert.equal(from.value, ''); assert.equal(clearFrom.hidden, true); assert.equal(clearTo.hidden, false);
+  assert.equal(dom.document.activeElement, from);
+  assert.equal(dom.get('#from-date').value, '', 'the calendar date follows the cleared bound');
+  dom.edit('#to-date', '');
+  assert.equal(dom.get('#to').value, ''); assert.equal(clearTo.hidden, true, 'a calendar edit that empties the bound hides it');
+  dom.edit('#to-date', '2026-10-20');
+  assert.equal(clearTo.hidden, false, 'a calendar edit that fills the bound shows it');
+  dom.click('[data-use-range]'); dom.submit();
+  assert.equal(dom.applied.at(-1).from, null);
+  assert.equal(dom.applied.at(-1).to, '2026-10-20T00:00:00Z');
+  dom.open('created');
+  assert.equal(clearFrom.hidden, true, 'reopening with a blank bound keeps its button hidden');
+});
+
+test('reopening an applied one-sided range keeps its blank bound blank, though the page read a full window', t => {
+  const read = () => ({ from: '2026-10-19T00:00:00Z', to: '2026-10-20T00:00:00Z' });
+  const dom = setup(t, '?' + new URLSearchParams({ to: '2026-10-20T00:00:00Z' }), read);
+  dom.open('created');
+  assert.equal(dom.get('#from').value, '', 'the server default start is not written into the field');
+  assert.equal(dom.get('#to').value, '2026-10-20T00:00:00Z');
+  dom.edit('#to', '2026-10-21T00:00:00Z'); dom.click('[data-use-range]'); dom.submit();
+  assert.equal(dom.applied.at(-1).from, null, 'the server default start follows the new end');
+  assert.equal(dom.applied.at(-1).to, '2026-10-21T00:00:00Z');
+  const preset = setup(t, '?created=24h', read);
+  preset.open('created'); preset.click('[data-created-preset="custom"]');
+  assert.equal(preset.get('#from').value, '2026-10-19T00:00:00Z', 'a preset still starts from the window it read');
+});
+
 test('an exact edit cannot hide an invalid calendar bound or an unresolved repeated time', t => {
   const dom = setup(t, '?' + new URLSearchParams({ from: '2026-10-24T00:00:00Z', to: '2026-10-26T00:00:00Z' }));
   dom.open('created');
@@ -561,6 +595,10 @@ test('G4: picker fields have native clear buttons and only folder and project re
     const field = new RegExp(`<div class="picker-field">\\s*<input[^>]+>\\s*` +
       `<button type="button" data-clear-picker="[^"]+" aria-label="${label}" hidden>[^<]+</button>\\s*</div>`);
     assert.match(overview, field);
+  }
+  for (const [key, label] of [['from', 'From'], ['to', 'To']]) {
+    assert.match(overview, new RegExp(`<div><label for="${key}">[^<]+</label><span class="clear-field"><input id="${key}" type="text"[^>]*>` +
+      `<button type="button" data-clear-exact="${key}" aria-label="Clear ${label} timestamp" hidden>×</button></span></div>`));
   }
 });
 

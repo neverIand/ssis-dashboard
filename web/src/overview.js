@@ -122,6 +122,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
   // timelineFor is the serial of the list page the kept timeline was read for, so no old page is held.
   // failedRefresh remembers that the failed list read belonged to a refresh, through an expired-cursor fallback.
   let timelineAfter = 'ready', timelineFor = null, pageSerial = 0, refreshCycle = false, failedRefresh = false;
+  // The bounds the latest list read sent, for the range editor until its page arrives.
+  let requested = null;
   const busy = () => ['loading-list', 'loading-summary', 'loading-timeline'].includes(state.phase);
   const show = (poll) => {
     if (!busy()) refreshCycle = false;
@@ -236,6 +238,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
 
   async function load(index, { notice = '', operation = 'page', carrySummary = false } = {}) {
     const previousPage = operation === 'refresh' ? state.page : null;
+    requested = null;
     // Counts cover all statuses of the scope and window, so a status, sort or size change keeps them on view while reloading.
     const previousSummary = operation === 'refresh' || carrySummary ? state.summary : null;
     cancel();
@@ -252,6 +255,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
       const bounds = cohort ? { from: cohort.from, to: cohort.to }
         : selection.created ? presetRange(selection.created, clock.read(), metadata.display_timezone) : {};
       if (selection.created) validateSelection({ ...selection, created: null, ...bounds }, metadata);
+      if (bounds.from || bounds.to) requested = { from: bounds.from ?? null, to: bounds.to ?? null };
       const params = { ...selectionParams(selection), ...bounds, ...(cursor === null ? {} : { cursor }) };
       const response = await request('executions', params);
       if (disposed || current !== generation) return;
@@ -293,7 +297,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
     loop.reset();
     refreshCycle = failedRefresh = false;
     if (selection === null) {
-      context = null;
+      context = null; requested = null;
       emit({ phase: 'idle', selection: null, page: null, summary: null, error: null, notice: '',
         operation: null, pageStale: false, summaryStale: false });
       return;
@@ -339,7 +343,13 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
   return {
     apply,
     refresh,
-    effectiveWindow: () => state.page ? { from: state.page.meta.from, to: state.page.meta.to } : null,
+    // The loaded page's window; before a page arrives (or after the read failed), the bounds that read sent: a
+    // relative preset's window from the server-anchored clock at the time, or the retained cohort's bounds. The
+    // server default window stays unknown until its page arrives, as AS_OF_DATE can fix it.
+    effectiveWindow() {
+      if (state.page) return { from: state.page.meta.from, to: state.page.meta.to };
+      return requested && { ...requested };
+    },
     toggleTimeline, retryTimeline,
     setTimelineBucket(bucket) {
       if (!['day','hour'].includes(bucket)) throw new TypeError('Choose Day or Hour.');

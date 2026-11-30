@@ -379,3 +379,24 @@ test('a folder suggestion fills the field as an unapplied draft; LIKE mode close
   dom.inputs.match.dispatchEvent(new Event('change'));
   assert.equal(panel.hidden, true);
 });
+
+test('a clear (×) button shows while a scope field has text; it empties the field as a draft and keeps the focus there', async t => {
+  const dom = screenDOM(t, '?match=exact&folder=Folder&project=Project&package=Main.dtsx');
+  const screen = mountHistoryScreen(dom.root);
+  t.after(screen.dispose);
+  await settle();
+  const { clear } = dom.suggestions.folder;
+  assert.deepEqual(['folder', 'project', 'package'].map(key => dom.suggestions[key].clear.hidden), [false, false, false],
+    'a loaded scope shows all three');
+  const reads = dom.history().length;
+  clear.dispatchEvent(new Event('click'));
+  assert.equal(dom.inputs.folder.value, '');
+  assert.equal(dom.document.activeElement, dom.inputs.folder);
+  assert.equal(clear.hidden, true);
+  assert.equal(dom.notice.textContent, 'Scope changes are not applied yet. Choose Load history.');
+  assert.equal(dom.history().length, reads, 'clearing does not load history');
+  dom.inputs.folder.value = 'F';
+  dom.inputs.folder.dispatchEvent(new Event('input', { bubbles: true }));
+  dom.form.dispatchEvent(new Event('input'));
+  assert.equal(clear.hidden, false, 'typing shows it again');
+});

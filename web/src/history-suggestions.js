@@ -7,8 +7,9 @@ const step = 5;
 // Name suggestions for one History scope field in Exact mode: the first five matching catalog names,
 // then at most five more per Load more. Focus stays in the field (aria-activedescendant); choosing a
 // name only fills the field, and Load history still applies it. LIKE mode makes it a plain text box.
-// `controls` are the form's match, folder, project and package fields; `key` names this one.
-export function mountSuggestions({ api, metadata, key, controls, panel, changed }) {
+// `controls` are the form's match, folder, project and package fields; `key` names this one. `clear` is the
+// field's clear (×) button, between the field and the list in Tab order, so focus there keeps the list open.
+export function mountSuggestions({ api, metadata, key, controls, panel, changed, clear = null }) {
   const input = controls[key], kind = `${key}s`, document = input.ownerDocument;
   const enabled = () => controls.match.value === 'exact';
   const [list, status, more] = ['list', 'status', 'more'].map(part => panel.querySelector(`[data-suggestion-${part}]`));
@@ -72,8 +73,9 @@ export function mountSuggestions({ api, metadata, key, controls, panel, changed 
     open = false; panel.hidden = true;
     for (const name in aria) enabled() ? input.setAttribute(name, aria[name]) : input.removeAttribute(name);
   }
-  // A chosen name fills the field as a draft, like typed text.
-  const choose = name => { hide(); input.value = name; changed(); };
+  // A chosen name fills the field as a draft, like typed text, and the focus returns there (a click from the ×
+  // leaves it on the ×, as options do not take focus).
+  const choose = name => { hide(); input.value = name; input.focus(); changed(); };
   // Late input or composition events after the field lost focus do not reopen the list.
   const typed = event => {
     if (event.isComposing || document.activeElement !== input) return;
@@ -81,7 +83,12 @@ export function mountSuggestions({ api, metadata, key, controls, panel, changed 
     if (enabled()) timer = setTimeout(show, 250); else hide();
   };
   const escape = event => { prevent(event); event.stopPropagation(); hide(); };
-  const leave = event => { if (!panel.contains(event.relatedTarget) && event.relatedTarget !== input) hide(); };
+  // Escape closes an open list, or cancels a search still waiting on the debounce.
+  const dismiss = event => { if (open) escape(event); else clearTimeout(timer); };
+  const leave = event => {
+    const next = event.relatedTarget;
+    if (!panel.contains(next) && next !== input && (!clear || next !== clear)) hide();
+  };
   const listeners = [
     // A composition closes the list; its end reads names again.
     [input, 'input', typed], [input, 'compositionstart', hide], [input, 'compositionend', typed],
@@ -96,9 +103,10 @@ export function mountSuggestions({ api, metadata, key, controls, panel, changed 
         else if (count) setActive(key === 'ArrowDown' ? (active + 1) % count : active <= 0 ? count - 1 : active - 1);
       } else if (key === 'Enter' && open && active >= 0) {
         event.preventDefault(); choose(visible()[active].name);
-      } else if (key === 'Escape') open ? escape(event) : clearTimeout(timer);
+      } else if (key === 'Escape') dismiss(event);
     }],
     [panel, 'keydown', event => event.key === 'Escape' && escape(event)],
+    ...(clear ? [[clear, 'focusout', leave], [clear, 'keydown', event => event.key === 'Escape' && dismiss(event)]] : []),
     // A pointer press opens the list (Tab does not); pressing the button keeps focus in the field, as macOS Safari needs.
     [input, 'pointerup', () => { if (!open) show(); }], [more, 'pointerdown', prevent],
     [more, 'click', () => {

@@ -331,12 +331,14 @@ main {
 .status-popover { width: 23rem; }
 .popover-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-bottom: 0.6rem; }
 .picker-field { position: relative; margin-bottom: 0.5rem; }
-.picker-field > input { width: 100%; padding-inline-end: 2.5rem; }
-.picker-field > [data-clear-picker] {
+/* A text field with a clear (×) button inside its end: picker searches and the History scope fields. */
+.clear-field { position: relative; display: block; }
+:is(.picker-field, .clear-field) > input { width: 100%; padding-inline-end: 2.5rem; }
+:is(.picker-field > [data-clear-picker], .clear-field > button) {
   position: absolute; inset-block: 1px; inset-inline-end: 1px; width: 2.1333rem; min-height: 0;
   padding: 0; border: 0; background: transparent; color: var(--sd-secondary); font-size: 1.2rem;
 }
-.picker-field > button:focus-visible { outline-offset: -2px; }
+:is(.picker-field, .clear-field) > button:focus-visible { outline-offset: -2px; }
 .catalog-choice, .suggestions li { display: block; width: 100%; text-align: left; border-color: transparent; background: transparent; overflow-wrap: anywhere; white-space: pre-wrap; }
 .suggestions li:hover, .suggestions [aria-selected="true"], .catalog-choice[aria-pressed="true"] { background: var(--sd-action-soft); color: var(--sd-action); }
 .catalog-choices { margin-bottom: 0.5rem; }
@@ -349,7 +351,11 @@ main {
 .date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin-top: 0.8rem; }
 .check-label { margin-top: 0.8rem; }
 .date-fields input { width: 100%; }
+/* An exact timestamp's label sits beside its clear field, not around it, spaced as a wrapping label. */
+.date-fields > div { display: grid; gap: 0.4rem; min-width: 0; font-size: var(--sd-font-s); }
 .exact-times { margin-top: 0.8rem; }
+/* One column, so a full timestamp with fractions and an offset stays visible beside the clear button. */
+.exact-times .date-fields { grid-template-columns: minmax(0, 1fr); }
 .exact-times > p { font-size: var(--sd-font-xs); color: var(--sd-secondary); }
 [data-retry] { min-height: 2rem; padding: 0.2667rem 0.6667rem; font-size: var(--sd-font-xs); }
 

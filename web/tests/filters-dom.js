@@ -58,6 +58,7 @@ export function filtersDOM(metadata, search = '') {
   form.querySelectorAll = selector => selector === '[data-created-preset]' ? presets : formAll(selector);
   for (const key of ['from', 'to']) {
     for (const suffix of ['', '-date', '-time']) add(`#${key}${suffix}`, 'input');
+    add(`[data-clear-exact="${key}"]`, 'button').hidden = true;
     add(`[data-occurrence-label="${key}"]`);
     const select = add(`#${key}-occurrence`, 'select');
     for (const value of ['', '0', '1']) {

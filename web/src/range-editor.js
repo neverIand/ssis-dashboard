@@ -1,5 +1,6 @@
 import { presetHours, SelectionError, validateSelection } from './selection.js';
 import { calendarBound, defaultRangePreset, localCandidates, projectTime } from './time-range.js';
+import { mountClearButton } from './ui.js';
 
 export function mountRangeEditor(form, { metadata, listen, onChoose }) {
   const get = selector => form.querySelector(selector);
@@ -9,6 +10,10 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
     date: get(`#${key}-date`), time: get(`#${key}-time`), exact: get(`#${key}`),
     occurrence: get(`#${key}-occurrence`), occurrenceLabel: get(`[data-occurrence-label="${key}"]`),
   }]));
+  // A clear (×) button in each exact timestamp field; an emptied field means that bound uses the server default.
+  for (const [key, field] of Object.entries(fields)) {
+    field.clear = mountClearButton(get(`[data-clear-exact="${key}"]`), field.exact, listen);
+  }
   let original = null, dirty = new Set(), mode = null;
   const exact = new Set();
   const zone = metadata.display_timezone;
@@ -50,6 +55,7 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
           { end: key === 'to', includeTime: include.checked, occurrence: field.occurrence.value }) ?? '';
       } catch { /* Incomplete dates/times are validated when the user uses the range. */ }
     }
+    for (const field of Object.values(fields)) field.clear.sync();
   }
   listen(include, 'change', () => {
     exact.clear(); dirty = new Set(['from', 'to']);
@@ -98,10 +104,12 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
   });
   return {
     open(selection, effectiveWindow = null) {
-      original = { ...selection, from: selection.from ?? effectiveWindow?.from ?? null,
-        to: selection.to ?? effectiveWindow?.to ?? null };
-      dirty = new Set(); exact.clear();
+      // An applied custom range keeps a blank bound blank (its server default follows the other bound); a preset or
+      // the default window starts from the window it read.
       const custom = selection.from !== null || selection.to !== null;
+      original = custom ? { ...selection }
+        : { ...selection, from: effectiveWindow?.from ?? null, to: effectiveWindow?.to ?? null };
+      dirty = new Set(); exact.clear();
       mode = selection.created ?? (custom ? 'custom' : defaultRangePreset(metadata.limits.default_range_hours));
       include.checked = original.from !== null || original.to !== null;
       for (const [key, field] of Object.entries(fields)) {

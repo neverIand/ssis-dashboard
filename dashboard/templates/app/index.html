@@ -104,7 +104,7 @@
                             </div>
                             <p class="resource-status" data-time-help>Start and end dates included. A blank date uses the server default.</p>
                             <details class="exact-times"><summary>Advanced: exact timestamps</summary><p class="resource-status">Optional: paste a timestamp with Z or an offset. Up to 7 fractional digits are preserved.</p>
-                                <div class="date-fields"><label for="from">From (inclusive)<input id="from" type="text" maxlength="33" spellcheck="false"></label><label for="to">To (exclusive)<input id="to" type="text" maxlength="33" spellcheck="false"></label></div>
+                                <div class="date-fields"><div><label for="from">From (inclusive)</label><span class="clear-field"><input id="from" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="from" aria-label="Clear From timestamp" hidden>×</button></span></div><div><label for="to">To (exclusive)</label><span class="clear-field"><input id="to" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="to" aria-label="Clear To timestamp" hidden>×</button></span></div></div>
                             </details>
                         </div>
                         <p class="resource-status" data-time-notice role="status"></p>

@@ -36,7 +36,7 @@ function setup(t, { kind = 'folders', all = names(12), get = null, mode = 'exact
   };
   state.scope = scope;
   const calls = [], chosen = [];
-  const owner = mountSuggestions({ metadata, key, controls, panel: parts.panel, changed: () => chosen.push(input.value),
+  const owner = mountSuggestions({ metadata, key, controls, panel: parts.panel, clear: parts.clear, changed: () => chosen.push(input.value),
     api: { async get(resource, { params }) {
       calls.push({ resource, ...params });
       return get ? get(resource, params) : catalogPage(resource, params, all);
@@ -134,6 +134,44 @@ test('a click chooses an option; leaving the field closes the list', async t => 
   const outside = new Event('focusout'); outside.relatedTarget = null;
   view.panel.dispatchEvent(outside);
   assert.equal(view.panel.hidden, true);
+});
+
+test('Tab from the field to its clear button keeps the list open for Load more; Escape there closes it', async t => {
+  const view = setup(t);
+  await view.type('Name');
+  const toClear = new Event('focusout'); toClear.relatedTarget = view.clear;
+  view.input.dispatchEvent(toClear);
+  assert.equal(view.panel.hidden, false, 'the clear button sits between the field and the list in Tab order');
+  const toMore = new Event('focusout'); toMore.relatedTarget = view.more;
+  view.clear.dispatchEvent(toMore);
+  assert.equal(view.panel.hidden, false, 'Load more stays reachable');
+  const back = new Event('focusout'); back.relatedTarget = view.clear;
+  view.panel.dispatchEvent(back);
+  assert.equal(view.panel.hidden, false, 'Shift+Tab from Load more back to the clear button');
+  const escape = new Event('keydown', { cancelable: true }); escape.key = 'Escape';
+  view.clear.dispatchEvent(escape);
+  assert.equal(escape.defaultPrevented, true); assert.equal(view.panel.hidden, true);
+  const closed = new Event('keydown', { cancelable: true }); closed.key = 'Escape';
+  view.clear.dispatchEvent(closed);
+  assert.equal(closed.defaultPrevented, false, 'Escape on a closed list stays with the browser');
+  await view.type('Name');
+  const away = new Event('focusout'); away.relatedTarget = null;
+  view.input.dispatchEvent(toClear); view.clear.dispatchEvent(away);
+  assert.equal(view.panel.hidden, true, 'leaving the clear button for elsewhere closes the list');
+  // A name clicked while the focus is on the × fills the field and puts the focus back in it, for further typing.
+  await view.type('Name');
+  view.input.dispatchEvent(toClear); view.clear.focus();
+  view.list.children[1].dispatchEvent(new Event('click'));
+  assert.equal(view.input.value, 'Name 02'); assert.equal(view.input.ownerDocument.activeElement, view.input);
+  assert.equal(view.panel.hidden, true);
+  // Tab to the × before the debounce fires, then Escape: the waiting search never starts.
+  const reads = view.calls.length;
+  view.input.focus(); view.input.value = 'Nam'; view.input.dispatchEvent(new Event('input'));
+  view.input.dispatchEvent(toClear);
+  const early = new Event('keydown', { cancelable: true }); early.key = 'Escape';
+  view.clear.dispatchEvent(early);
+  t.mock.timers.tick(250); await settle();
+  assert.equal(view.calls.length, reads); assert.equal(view.panel.hidden, true);
 });
 
 test('LIKE mode offers no suggestions and sends no request', async t => {

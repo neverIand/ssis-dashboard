@@ -189,7 +189,9 @@ test('a retired summary cannot replace or deny a newer cohort', async () => {
     return summary();
   });
   const first = owner.apply(selection({ folder: 'Old' }));
-  while (!oldSignal) await Promise.resolve();
+  // Bounded microtask waits: a missing step fails instead of hanging the suite.
+  for (let turn = 0; turn < 1000 && !oldSignal; turn += 1) await Promise.resolve();
+  assert.ok(oldSignal, 'the first summary read started');
   await owner.apply(selection({ folder: 'New' }));
   assert.equal(oldSignal.aborted, true);
   pending.reject(new ApiError('http', { status: 403 }));
@@ -628,7 +630,8 @@ test('expired deeper refresh clears stale rows before its single new-cohort fall
   await owner.apply(selection());
   await owner.next();
   const refreshing = owner.refresh();
-  while (lists < 4) await Promise.resolve();
+  for (let turn = 0; turn < 1000 && lists < 4; turn += 1) await Promise.resolve();
+  assert.equal(lists, 4, 'the expired cursor starts one fallback read');
   assert.equal(states.at(-1).pageNumber, 1);
   assert.equal(states.at(-1).page, null);
   assert.equal(states.at(-1).summary, null);
@@ -720,4 +723,82 @@ test('C4: list rows accept a null or valid active estimate and reject missing, e
     assert.throws(() => readExecutionPage(estimatePage([row]), estimateSelection, estimateSettings, estimateDisplay),
       error => error instanceof ApiError && error.kind === 'invalid_response', JSON.stringify(row.estimate));
   }
+});
+
+test('before the first page of a relative preset arrives, the effective window is the one the read sent', async () => {
+  const pending = deferred(), serverTime = '2026-11-30T12:00:00.0000000Z', sent = [];
+  let elapsed = 0;
+  const window = { from: '2026-11-23T12:00:00.0000000Z', to: serverTime };
+  const owner = createOverview({ api: { get: async (resource, { params }) => {
+    if (resource !== 'executions') return summary({}, window);
+    sent.push({ from: params.from, to: params.to });
+    return pending.promise;
+  } }, metadata: settings, publish: () => {}, locale: 'en-GB', autoRefresh: false, serverTime, monotonicNow: () => elapsed });
+  assert.equal(owner.effectiveWindow(), null, 'nothing applied yet');
+  const applied = owner.apply(selection({ created: '7d' }));
+  // A custom range opened now starts from the preset's bounds, ending at the server's current time.
+  assert.deepEqual(owner.effectiveWindow(), { from: '2026-11-23T12:00:00.0000000Z', to: serverTime });
+  assert.deepEqual(sent, [owner.effectiveWindow()], 'the same bounds the read sent');
+  elapsed = 13 * 3600000;
+  assert.deepEqual(owner.effectiveWindow(), sent[0], 'a slow read past midnight still prefills the bounds it sent');
+  pending.resolve(page([row({ created_at: '2026-11-29T12:00:00.0000000Z', started_at: '2026-11-29T12:00:01.0000000Z' })],
+    { ...window, as_of: serverTime, generated_at: serverTime }));
+  await applied;
+  elapsed = 3600000;
+  assert.deepEqual(owner.effectiveWindow(), window, 'the loaded page decides once it arrives, not the advancing clock');
+  owner.dispose();
+  const published = [];
+  const failing = createOverview({ api: { get: async (resource, { params }) => {
+    if (resource !== 'executions') return summary({}, window);
+    sent.push({ from: params.from, to: params.to });
+    throw new ApiError('http', { status: 503, code: 'database_unavailable' });
+  } }, metadata: settings, publish: state => published.push(state), locale: 'en-GB', autoRefresh: false, serverTime,
+    monotonicNow: () => elapsed });
+  await failing.apply(selection({ created: '7d' }));
+  assert.equal(published.at(-1).error.status, 503); assert.equal(published.at(-1).phase, 'list-error');
+  elapsed += 3600000;
+  assert.deepEqual(failing.effectiveWindow(), sent.at(-1), 'after a failed read, the bounds that read sent');
+  failing.dispose();
+  // A server default window fixed by AS_OF_DATE: unknown until its page arrives, then the page's own bounds.
+  const fixed = { from: '2026-01-01T00:00:00.0000000Z', to: '2026-01-02T00:00:00.0000000Z' }, first = deferred();
+  const plain = createOverview({ api: { get: async resource => resource === 'executions' ? first.promise : summary({}, fixed) },
+    metadata: settings, publish: () => {}, locale: 'en-GB', autoRefresh: false, serverTime, monotonicNow: () => 0 });
+  const defaulted = plain.apply(selection());
+  assert.equal(plain.effectiveWindow(), null, 'the server default window stays unknown until its page arrives');
+  first.resolve(page([row({ created_at: '2026-01-01T12:00:00.0000000Z', started_at: '2026-01-01T12:00:01.0000000Z' })],
+    { ...fixed, as_of: fixed.to, generated_at: serverTime }));
+  await defaulted;
+  assert.deepEqual(plain.effectiveWindow(), fixed, 'then the window the page reports');
+  plain.dispose();
+});
+
+test('a deeper page and its expired-cursor fallback prefill the bounds each read sent', async t => {
+  const serverTime = '2026-11-30T12:00:00.0000000Z', sent = [], reads = [];
+  let elapsed = 0;
+  const window = { from: '2026-11-23T12:00:00.0000000Z', to: serverTime };
+  const owner = createOverview({ api: { get: (resource, { params }) => {
+    if (resource !== 'executions') return Promise.resolve(summary({}, window));
+    sent.push({ from: params.from, to: params.to, cursor: params.cursor ?? null });
+    const read = deferred(); reads.push(read); return read.promise;
+  } }, metadata: settings, publish: () => {}, locale: 'en-GB', autoRefresh: false, serverTime, monotonicNow: () => elapsed });
+  t.after(() => owner.dispose());
+  const rows = [row({ created_at: '2026-11-29T12:00:00.0000000Z', started_at: '2026-11-29T12:00:01.0000000Z' })];
+  const applied = owner.apply(selection({ created: '7d' }));
+  reads[0].resolve(page(rows, { ...window, as_of: serverTime, generated_at: serverTime, has_more: true, next_cursor: 'c1' }));
+  await applied;
+  elapsed = 13 * 3600000;
+  const deeper = owner.next();
+  assert.equal(sent.at(-1).cursor, 'c1');
+  assert.deepEqual(owner.effectiveWindow(), window, 'a deeper page past midnight keeps the cohort bounds it sends');
+  assert.deepEqual(owner.effectiveWindow(), { from: sent.at(-1).from, to: sent.at(-1).to });
+  reads[1].reject(new ApiError('http', { status: 400, code: 'cursor_expired' }));
+  // A bounded wait: a missing fallback fails here instead of hanging the suite.
+  for (let turn = 0; turn < 10 && reads.length < 3; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads.length, 3, 'the expired cursor starts one fallback read');
+  assert.equal(sent.at(-1).cursor, null, 'the fallback reads page one again');
+  assert.notDeepEqual(sent.at(-1).to, window.to, 'from the advanced clock');
+  assert.deepEqual(owner.effectiveWindow(), { from: sent.at(-1).from, to: sent.at(-1).to }, 'the fallback read uses its own bounds');
+  reads[2].resolve(page(rows, { from: sent.at(-1).from, to: sent.at(-1).to, as_of: sent.at(-1).to, generated_at: sent.at(-1).to }));
+  await deeper;
+  assert.deepEqual(owner.effectiveWindow(), { from: sent.at(-1).from, to: sent.at(-1).to });
 });

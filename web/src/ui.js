@@ -27,6 +27,24 @@ export function breakableText(node, value) {
     index ? [document.createElement('wbr'), document.createTextNode(part)] : [document.createTextNode(part)]));
 }
 
+// A clear (×) button inside a text field (`.picker-field` or `.clear-field`): shown while the field has text. A
+// click empties the field, keeps the focus there and reports the change with a bubbling input event, as typing
+// would, then calls onClear. `listen` registers listeners with the caller's cleanup. After setting the value from
+// code, call sync() or use set().
+export function mountClearButton(button, input, listen, onClear = () => {}) {
+  const sync = () => { button.hidden = !input.value; };
+  listen(input, 'input', sync);
+  listen(button, 'click', () => {
+    input.value = '';
+    input.focus();
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    sync();
+    onClear();
+  });
+  sync();
+  return { sync, set(value) { input.value = value; sync(); } };
+}
+
 // A key or click with Ctrl, Meta, Shift or Alt belongs to the browser (new tab, text selection, caret moves).
 export const modified = event => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 

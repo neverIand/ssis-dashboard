@@ -7,7 +7,7 @@ import { catalogName, createSelectionSession, packageNameUnits, SelectionError, 
   withPackageExtension }
   from './selection.js';
 import { rangeLabel } from './time-range.js';
-import { positionPopover } from './ui.js';
+import { mountClearButton, positionPopover } from './ui.js';
 
 // Enter that confirms an input-method candidate (isComposing, or keyCode 229) is not a submit.
 const submitKey = event => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229;
@@ -127,22 +127,12 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
       if (key === 'package') packageStatus.textContent = message; else notice.textContent = message;
     }
   }
-  function mountClearButton(key, input) {
-    const button = get(`[data-clear-picker="${key}"]`);
-    const sync = () => { button.hidden = !input.value; };
-    listen(input, 'input', sync);
-    listen(button, 'click', () => {
-      input.value = '';
-      input.focus();
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    return value => { input.value = value; sync(); };
-  }
+  const clearButton = (key, input) => mountClearButton(get(`[data-clear-picker="${key}"]`), input, listen).set;
 
   // Package has no catalog list operation, so its panel takes an exact name only.
   // Folder and project changes keep it: the same name may need narrowing to one project.
   const packageName = get('#package-name'), packageStatus = get('[data-package-status]');
-  const setPackageName = mountClearButton('package', packageName);
+  const setPackageName = clearButton('package', packageName);
   // A single-line box drops CR/LF. Keep the exact name on an unedited, nonempty Apply.
   let packageEdited = false;
   function applyPackage() {
@@ -157,7 +147,7 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
     const search = get(`#${key}-search`), choices = get(`[data-catalog-choices="${key}"]`);
     const message = get(`[data-catalog-status="${key}"]`), more = get(`[data-catalog-more="${key}"]`);
     const retry = get(`[data-catalog-retry="${key}"]`), exact = get(`[data-exact-scope="${key}"]`);
-    const all = get(`[data-all-scope="${key}"]`), setSearch = mountClearButton(key, search);
+    const all = get(`[data-all-scope="${key}"]`), setSearch = clearButton(key, search);
     const owner = createCatalogSearch({ api, kind: `${key}s`, limit: metadata.limits.default_limit,
       maxLimit: metadata.limits.max_limit,
       publish(state) {

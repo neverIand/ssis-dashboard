@@ -4,7 +4,7 @@ import { createHistoryLoader } from './history-loader.js';
 import { mountSuggestions } from './history-suggestions.js';
 import { historyHref, historySelection, parseHistorySelection, scopedHistorySelection } from './history-navigation.js';
 import { defaultSelection, withPackageExtension } from './selection.js';
-import { inlineStatus, pollingButton } from './ui.js';
+import { inlineStatus, mountClearButton, pollingButton } from './ui.js';
 import { createDisplay, observationTitle, refreshStatus } from './display.js';
 import { readRefreshPause, refreshPauseState, saveRefreshPause } from './refresh-pause.js';
 const invalid = 'Invalid history link. Enter names or patterns and choose Load history.';
@@ -32,7 +32,16 @@ export function mountHistoryScreen(root, saved = null) {
     let loaded = false, persistent = '', shown = null;
     // Scope edits stay drafts until Load history; other actions apply to the loaded scope and say so.
     const draftChanged = () => loaded && Object.entries(controls).some(([key, input]) => input.value !== selection[key]);
+    // Each scope field's clear (×) button shows while the field has text; clearing is an edit like typing.
+    const removers = [];
+    const listen = (target, type, handler) => {
+      target.addEventListener(type, handler);
+      removers.push(() => target.removeEventListener(type, handler));
+    };
+    const clears = ['folder', 'project', 'package'].map(key =>
+      mountClearButton(root.querySelector(`[data-history-clear="${key}"]`), controls[key], listen, () => describeDraft()));
     const describeDraft = () => {
+      for (const clear of clears) clear.sync();
       const changed = draftChanged();
       loadButton.className = changed ? 'button-primary' : '';
       const literal = controls.match.value === 'exact'
@@ -43,7 +52,8 @@ export function mountHistoryScreen(root, saved = null) {
     };
     // Exact mode suggests catalog names; a project needs the folder field and a package both fields.
     const suggestions = ['folder', 'project', 'package'].map(key => mountSuggestions({ api, metadata, key, controls,
-      panel: root.querySelector(`[data-history-suggestions="${key}"]`), changed: describeDraft }));
+      panel: root.querySelector(`[data-history-suggestions="${key}"]`), clear: root.querySelector(`[data-history-clear="${key}"]`),
+      changed: describeDraft }));
     // The tab names the loaded package scope; idle and invalid pages use the plain title.
     const showTitle = () => {
       document.title = loaded ? `History · ${selection.package} · SSIS Dashboard` : 'History · SSIS Dashboard';
@@ -141,6 +151,7 @@ export function mountHistoryScreen(root, saved = null) {
     return () => {
       owner.dispose(); view.dispose(); checkpoint = () => null;
       for (const suggestion of suggestions) suggestion.dispose();
+      for (const remove of removers) remove();
       form.removeEventListener('submit', submit); refresh.removeEventListener('click', update);
       form.removeEventListener('input', describeDraft); controls.match.removeEventListener('change', modeChanged);
       toggle.removeEventListener('click', pause); window.removeEventListener('popstate', pop);

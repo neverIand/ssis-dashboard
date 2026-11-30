@@ -15,7 +15,7 @@ export const historyPage = (data = [historyRow()], meta = {}) => ({...envelope(d
   has_more:false,next_cursor:null,consistency:'live',...meta}});
 export const estimate = (changes = {}) => ({method:'mean_last_5_successful',sample_count:5,duration_seconds:0.00000002,ended_at:wireTime,...changes});
 
-// The Exact-mode suggestion panels of the standalone History form, for screen doubles built on `Node`.
+// The Exact-mode suggestion panels and clear (×) buttons of the standalone History form, for screen doubles built on `Node`.
 export function suggestionNodes(Node, document, extra) {
   const panels = {};
   for (const key of ['folder', 'project', 'package']) {
@@ -26,7 +26,10 @@ export function suggestionNodes(Node, document, extra) {
     const parts = { '[data-suggestion-list]': list, '[data-suggestion-status]': status, '[data-suggestion-more]': more };
     panel.querySelector = selector => parts[selector];
     extra.set(`[data-history-suggestions="${key}"]`, panel);
-    panels[key] = { panel, list, status, more };
+    const clear = new Node(document, 'button');
+    clear.hidden = true;
+    extra.set(`[data-history-clear="${key}"]`, clear);
+    panels[key] = { panel, list, status, more, clear };
   }
   return panels;
 }
