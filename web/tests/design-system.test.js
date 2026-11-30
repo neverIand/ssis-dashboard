@@ -351,3 +351,16 @@ test('a zero-duration History dot keeps the surface fill: the [data-zero] rule f
       'var(--sd-surface)', { width });
   }
 });
+
+test('summary counts sit flush in their cards and the filter checkbox label keeps its spacing', async () => {
+  const sheet = await loadStylesheet();
+  const zero = await sheet.value('margin-top', '0');
+  for (const width of [420, 900, 1400]) {
+    for (const property of ['margin-top', 'margin-bottom']) {
+      const value = await sheet.get(['.summary-card strong[data-empty="true"]', '.summary-card strong', 'strong'], property, { width });
+      assert.ok([undefined, zero].includes(value), `${property} at ${width}: ${value}`);
+    }
+    await expectStyle(assert, sheet, ['.check-label', 'label'], 'margin-top', '0.8rem', { width });
+    await expectStyle(assert, sheet, ['.check-label', 'label'], 'display', 'flex', { width });
+  }
+});

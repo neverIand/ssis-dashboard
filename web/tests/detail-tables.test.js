@@ -260,3 +260,57 @@ test('H-04 (R1-F001): observation Started/Ended cells never wrap and get room fo
     }
   }
 });
+
+test('table cells share one padding, the tables keep their column widths, and History marks the current row', async () => {
+  const sheet = await loadStylesheet();
+  // 0.4rem above and below, 0.6rem at the sides; the overview narrows its sides to 0.4rem up to wide screens.
+  // 1066.69 px sits in the gap where neither the mid nor the wide query matches.
+  for (const width of [420, 700, 790.4, 900, 1066.66, 1066.69, 1066.72, 1400]) {
+    for (const table of ['execution', 'events', 'executables', 'children', 'parameters', 'overrides', 'history']) {
+      for (const cell of ['th', 'td']) {
+        const selectors = [`[data-${table}-table] ${cell}`, ...(table === 'execution' ? [] : [`.detail-table ${cell}`]), cell];
+        const side = table === 'execution' && width <= 1066.67 ? '0.4rem' : '0.6rem';
+        for (const [property, expected] of [['padding-top', '0.4rem'], ['padding-bottom', '0.4rem'],
+          ['padding-left', side], ['padding-right', side]]) {
+          await expectStyle(assert, sheet, selectors, property, expected, { width });
+        }
+      }
+      // An empty table's message cell: the Events, Executables and Child executions padding outranks
+      // .empty-state's 0.8rem; the other tables leave it.
+      const cells = [`[data-${table}-table] td`, ...(table === 'execution' ? [] : ['.detail-table td']), '.empty-state', 'td'];
+      const block = ['events', 'executables', 'children'].includes(table) ? '0.4rem' : '0.8rem';
+      const side = table === 'execution' && width <= 1066.67 ? '0.4rem' : '0.6rem';
+      for (const [property, expected] of [['padding-top', block], ['padding-bottom', block], ['padding-left', side], ['padding-right', side]]) {
+        await expectStyle(assert, sheet, cells, property, expected, { width });
+      }
+    }
+  }
+  const columns = {
+    events: [[34, 'rem'], '15%', '22%', '63%'],
+    parameters: [[42, 'rem'], '22%', '12%', '14%', '30%', '22%'],
+    overrides: [[28, 'rem'], '43%', '43%', '14%'],
+    history: [[72, 'rem'], '17%', '17%', '12%', '12%', '10%', '20%', '12%'],
+  };
+  for (const width of [420, 900, 1400]) {
+    for (const [table, [[minimum, unit], ...widths]] of Object.entries(columns)) {
+      await expectStyle(assert, sheet, `[data-${table}-table]`, 'min-width', `${minimum}${unit}`, { width });
+      for (const [index, expected] of widths.entries()) {
+        const wide = table === 'history' && width >= 1066.72 ? ([0, 5].includes(index) ? 'auto' : '1%') : expected;
+        // History's wide query sizes every column but 1 and 6 through one :not() rule; name it for those columns.
+        const spare = table === 'history' && ![0, 5].includes(index) ? ['[data-history-table] col:not(:nth-child(1), :nth-child(6))'] : [];
+        await expectStyle(assert, sheet, [`[data-${table}-table] col:nth-child(${index + 1})`, ...spare], 'width', wide, { width });
+      }
+    }
+  }
+  await expectStyle(assert, sheet, '[data-history-table]', 'table-layout', 'auto');
+  for (const cell of ['th', 'td']) {
+    await expectStyle(assert, sheet, [`[data-history-table] ${cell}`, `.detail-table ${cell}`, cell], 'white-space', 'nowrap');
+  }
+  // Overview names: 10rem on phones and wide screens, 7rem in between.
+  for (const [width, expected] of [[420, '10rem'], [700, '7rem'], [900, '7rem'], [1066.66, '7rem'], [1400, '10rem']]) {
+    await expectStyle(assert, sheet, ['[data-execution-table] .name-cell', '.name-cell'], 'min-width', expected, { width });
+  }
+  await expectStyle(assert, sheet, '[data-history-table] .status-badge', 'font-size', 'var(--sd-font-2xs)');
+  await expectStyle(assert, sheet, '[data-history-table] tr[data-current="true"]', 'background', 'var(--sd-action-soft)');
+  await expectStyle(assert, sheet, '[data-history-table] tr[data-current="true"] td:first-child', 'box-shadow', 'inset 3px 0 var(--sd-action)');
+});

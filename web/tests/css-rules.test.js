@@ -35,6 +35,31 @@ test('get() picks the cascade winner: importance, then specificity, then source 
   assert.equal(await inner.get('.m', 'overflow-y'), 'auto');
 });
 
+test('get() resolves a padding or margin side through the box, axis and logical shorthands', async () => {
+  const sheet = await stylesheet(`.p { padding: 1px 2px 3px } .p.x, .p { padding-block: 5px 6px }
+    .q { margin: 0 clamp(1px, 2vw, 3px) } :is(.q) { margin-inline-start: 4px }
+    .r { padding-inline: 7px 8px } .r.y, .r { padding-right: 9px } .s { margin: 1px 2px 3px 4px }`);
+  const side = async (selector, property, expected) => assert.equal(await sheet.get(selector, property),
+    await sheet.value(property, expected), `${selector} ${property}`);
+  await side('.p', 'padding-top', '5px');
+  await side('.p', 'padding-bottom', '6px');
+  await side('.p', 'padding-left', '2px');
+  await side('.p', 'padding-right', '2px');
+  await side('.q', 'margin-top', '0');
+  await side('.q', 'margin-right', 'clamp(1px, 2vw, 3px)');
+  await side('.q', 'margin-left', '4px');
+  await side('.r', 'padding-left', '7px');
+  await side('.r', 'padding-right', '9px');
+  for (const [property, expected] of [['margin-top', '1px'], ['margin-right', '2px'], ['margin-bottom', '3px'], ['margin-left', '4px']]) {
+    await side('.s', property, expected);
+  }
+  assert.equal(await sheet.get('.s', 'padding-top'), undefined);
+  // A bracket inside a string does not join parts; !important stays on the side it wins.
+  const quoted = await stylesheet('.t { --gap: 1px; margin: var(--gap, "(") 2px !important } .t { margin-right: 5px }');
+  assert.equal(await quoted.get('.t', 'margin-right'), `${await quoted.value('margin-right', '2px')} !important`);
+  assert.equal(await quoted.get('.t', 'margin-top'), `${await quoted.value('margin-top', 'var(--gap, "(")')} !important`);
+});
+
 test('parsing survives braces in strings; range and nested media evaluate; unknown syntax throws', async () => {
   const sheet = await stylesheet(`.q::before { content: "}" } .r { color: red }
     @media (550px < width < 650px) { .s { order: 1 } }

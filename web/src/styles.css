@@ -26,7 +26,6 @@
   --sd-type-datetime: light-dark(#30686b, #82bec3);
   --sd-type-datetime-soft: light-dark(#dce9e9, #1e3033);
   --sd-shadow-color: light-dark(rgb(38 43 51 / 14%), rgb(0 0 0 / 45%));
-  color-scheme: light dark;
   --sd-status-running: var(--sd-action);
   --sd-status-running-soft: var(--sd-action-soft);
   --sd-status-succeeded: var(--sd-success);
@@ -46,6 +45,7 @@
   --sd-font-s: 0.9333rem;
   --sd-font-xs: 0.8667rem;
   --sd-font-2xs: 0.8rem;
+  color-scheme: light dark;
   scrollbar-gutter: stable;
   font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
   font-size: 93.75%;
@@ -56,6 +56,22 @@
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+
+/* Status colours: each execution status maps once to a tone and its soft background, which status badges,
+   summary dots, chart groups and their bars, and chart legends read. Unknown codes use the Other tone. */
+.status-badge, .chart-frame g, [data-chart-status], .metric-other { --sd-tone: var(--sd-status-other); --sd-tone-soft: var(--sd-status-other-soft); }
+:is(.status-badge, .chart-frame g)[data-status="2"], [data-chart-status="2"], .metric-running {
+  --sd-tone: var(--sd-status-running); --sd-tone-soft: var(--sd-status-running-soft);
+}
+:is(.status-badge, .chart-frame g)[data-status="7"], [data-chart-status="7"], .metric-succeeded {
+  --sd-tone: var(--sd-status-succeeded); --sd-tone-soft: var(--sd-status-succeeded-soft);
+}
+:is(.status-badge, .chart-frame g):is([data-status="4"], [data-status="6"]), [data-chart-status="4"], .metric-failed {
+  --sd-tone: var(--sd-status-failed); --sd-tone-soft: var(--sd-status-failed-soft);
+}
+:is(.status-badge, .chart-frame g):is([data-status="5"], [data-status="8"]), [data-chart-status="5"] {
+  --sd-tone: var(--sd-status-pending); --sd-tone-soft: var(--sd-status-pending-soft);
+}
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -73,21 +89,6 @@ a {
 
 a:hover { color: var(--sd-action-hover); }
 
-/* Status colours: each execution status maps once to a tone and its soft background, which status badges,
-   summary dots, chart groups and their bars, and chart legends read. Unknown codes use the Other tone. */
-.status-badge, .chart-frame g, [data-chart-status], .metric-other { --sd-tone: var(--sd-status-other); --sd-tone-soft: var(--sd-status-other-soft); }
-:is(.status-badge, .chart-frame g)[data-status="2"], [data-chart-status="2"], .metric-running {
-  --sd-tone: var(--sd-status-running); --sd-tone-soft: var(--sd-status-running-soft);
-}
-:is(.status-badge, .chart-frame g)[data-status="7"], [data-chart-status="7"], .metric-succeeded {
-  --sd-tone: var(--sd-status-succeeded); --sd-tone-soft: var(--sd-status-succeeded-soft);
-}
-:is(.status-badge, .chart-frame g):is([data-status="4"], [data-status="6"]), [data-chart-status="4"], .metric-failed {
-  --sd-tone: var(--sd-status-failed); --sd-tone-soft: var(--sd-status-failed-soft);
-}
-:is(.status-badge, .chart-frame g):is([data-status="5"], [data-status="8"]), [data-chart-status="5"] {
-  --sd-tone: var(--sd-status-pending); --sd-tone-soft: var(--sd-status-pending-soft);
-}
 h1, h2, p, dl, dd { margin: 0; }
 
 h1 {
@@ -347,9 +348,9 @@ main {
 .status-options { border: 0; padding: 0; margin: 0; }
 [data-status-choices] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; }
 .status-options label, .check-label { display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; color: var(--sd-text); font-weight: 400; }
+.check-label { margin-top: 0.8rem; }
 .status-options input, .check-label input { width: 1rem; height: 1rem; min-height: 0; padding: 0; margin: 0; flex-shrink: 0; accent-color: var(--sd-action); }
 .date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin-top: 0.8rem; }
-.check-label { margin-top: 0.8rem; }
 .date-fields input { width: 100%; }
 /* An exact timestamp's label sits beside its clear field, not around it, spaced as a wrapping label. */
 .date-fields > div { display: grid; gap: 0.4rem; min-width: 0; font-size: var(--sd-font-s); }
@@ -445,7 +446,6 @@ input:disabled, select:disabled, button:disabled, button[aria-disabled="true"] {
 
 .summary-card strong {
   display: block;
-  margin-top: 0;
   font-size: 1.6rem;
   font-weight: 600;
   line-height: 1.25;
@@ -477,7 +477,6 @@ th, td {
 td { color: var(--sd-text); }
 
 th {
-  padding-block: 0.4rem;
   background: var(--sd-subtle);
   color: var(--sd-secondary);
   font-size: var(--sd-font-xs);
@@ -585,14 +584,17 @@ tbody tr:hover { background: var(--sd-subtle); }
 /* Executable rows take two lines, with Paths beside the parent container instead of on its own line. */
 [data-executables-table] .observation-name > details { margin-top: 0; }
 
+/* The padding outranks .empty-state, so an empty table's message keeps the row height of these tables. */
 [data-events-table] th, [data-events-table] td,
 [data-executables-table] th, [data-executables-table] td,
 [data-children-table] th, [data-children-table] td { padding: 0.4rem 0.6rem; vertical-align: top; }
 .event-preview { margin: 0; }
-[data-events-table] { min-width: 34rem; }
-[data-events-table] col:nth-child(1) { width: 15%; }
-[data-events-table] col:nth-child(2) { width: 22%; }
-[data-events-table] col:nth-child(3) { width: 63%; }
+[data-events-table] {
+  min-width: 34rem;
+  & col:nth-child(1) { width: 15%; }
+  & col:nth-child(2) { width: 22%; }
+  & col:nth-child(3) { width: 63%; }
+}
 /* Failure triage: the failing component reads inline and error text is whole, bounded by its own scroll. */
 .event-source { display: block; color: var(--sd-secondary); font-size: var(--sd-font-xs); font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 .event-preview[data-full="true"] { max-height: min(18rem, 50vh); overflow: auto; }
@@ -610,33 +612,39 @@ tbody tr:hover { background: var(--sd-subtle); }
 [data-children-table] { min-width: 56rem; }
 [data-children-table] col:nth-child(5) { width: 10rem; }
 [data-executables-table] .time-cell, [data-children-table] .time-cell { white-space: nowrap; }
-[data-parameters-table] { min-width: 42rem; }
-[data-parameters-table] col:nth-child(1) { width: 22%; }
-[data-parameters-table] col:nth-child(2) { width: 12%; }
-[data-parameters-table] col:nth-child(3) { width: 14%; }
-[data-parameters-table] col:nth-child(4) { width: 30%; }
-[data-parameters-table] col:nth-child(5) { width: 22%; }
-[data-overrides-table] { min-width: 28rem; }
-[data-overrides-table] col:nth-child(1) { width: 43%; }
-[data-overrides-table] col:nth-child(2) { width: 43%; }
-[data-overrides-table] col:nth-child(3) { width: 14%; }
-[data-history-table] { min-width: 72rem; table-layout: auto; }
-[data-history-table] col:nth-child(1) { width: 17%; }
-[data-history-table] col:nth-child(2) { width: 17%; }
-[data-history-table] col:nth-child(3), [data-history-table] col:nth-child(4) { width: 12%; }
-[data-history-table] col:nth-child(5) { width: 10%; }
-[data-history-table] col:nth-child(6) { width: 20%; }
-[data-history-table] col:nth-child(7) { width: 12%; }
-[data-history-table] th, [data-history-table] td { white-space: nowrap; }
-[data-history-table] .status-badge { font-size: var(--sd-font-2xs); }
+[data-parameters-table] {
+  min-width: 42rem;
+  & col:nth-child(1) { width: 22%; }
+  & col:nth-child(2) { width: 12%; }
+  & col:nth-child(3) { width: 14%; }
+  & col:nth-child(4) { width: 30%; }
+  & col:nth-child(5) { width: 22%; }
+}
+[data-overrides-table] {
+  min-width: 28rem;
+  & col:nth-child(1) { width: 43%; }
+  & col:nth-child(2) { width: 43%; }
+  & col:nth-child(3) { width: 14%; }
+}
+[data-history-table] {
+  min-width: 72rem; table-layout: auto;
+  & col:nth-child(1) { width: 17%; }
+  & col:nth-child(2) { width: 17%; }
+  & col:nth-child(3), & col:nth-child(4) { width: 12%; }
+  & col:nth-child(5) { width: 10%; }
+  & col:nth-child(6) { width: 20%; }
+  & col:nth-child(7) { width: 12%; }
+  & th, & td { white-space: nowrap; }
+  & .status-badge { font-size: var(--sd-font-2xs); }
+  & tr[data-current="true"] { background: var(--sd-action-soft); }
+  & tr[data-current="true"] td:first-child { box-shadow: inset 3px 0 var(--sd-action); }
+}
 .history-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem 1rem; margin: 0.4rem 0; }
 .filter-presets { gap: 0.3rem; }
 .filter-presets button { padding-inline: 0.5rem; }
 .filter-presets [aria-pressed="true"], [data-history-chart-toggle][aria-expanded="true"], [data-timeline-toggle][aria-expanded="true"] { background: var(--sd-action-soft); border-color: var(--sd-action); color: var(--sd-action); }
 .history-status-popover { width: 26.6667rem; }
 .history-status-popover form { max-height: min(24rem, 60vh); overflow: auto; }
-[data-history-table] tr[data-current="true"] { background: var(--sd-action-soft); }
-[data-history-table] tr[data-current="true"] td:first-child { box-shadow: inset 3px 0 var(--sd-action); }
 .current-execution { display: inline; font-size: 0.75rem; font-weight: 600; color: var(--sd-action); }
 /* Standalone History: scope form and Exact-mode name suggestions. */
 .history-scope { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; border: 0; padding: 0.75rem 0; }
@@ -785,11 +793,13 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
 /* Up to wide screens. */
 @media (width <= 66.6667rem) {
   /* Dates wrap above times so the fixed counts and final Status column can fit. */
-  [data-execution-table] { min-width: 44rem; }
-  [data-execution-table] .time-cell { min-width: 5.6rem; white-space: normal; }
-  [data-execution-table] .time-cell span { white-space: nowrap; }
-  [data-execution-table] .name-cell { min-width: 7rem; }
-  [data-execution-table] :is(th, td) { padding-inline: 0.4rem; }
+  [data-execution-table] {
+    min-width: 44rem;
+    & .time-cell { min-width: 5.6rem; white-space: normal; }
+    & .time-cell span { white-space: nowrap; }
+    & .name-cell { min-width: 7rem; }
+    & :is(th, td) { padding-inline: 0.4rem; }
+  }
   /* Number above label in every card, so 4-5 digit counts never collide or wrap unevenly. */
   .summary-card { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
   .page-heading { grid-template-columns: minmax(0, 1fr); }

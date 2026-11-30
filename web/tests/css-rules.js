@@ -180,6 +180,28 @@ const shorthands = {
     ['border-style', value => value.split(/\s+/).at({ 1: 0, 2: 1, 3: 1, 4: 3 }[value.split(/\s+/).length])],
     ['border', value => value.split(/\s+/).find(part => /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/.test(part)) ?? 'none']],
 };
+// Value parts split at spaces outside strings and brackets, so clamp(1px, 2vw, 3px) stays one part.
+const parts = value => {
+  const text = value.trim(), found = [];
+  let start = 0;
+  for (let index = 0; index < text.length;) {
+    if ('"\'(['.includes(text[index])) index = skip(text, index);
+    else if (/\s/.test(text[index])) { found.push(text.slice(start, index)); start = index += 1; }
+    else index += 1;
+  }
+  return [...found, text.slice(start)].filter(Boolean);
+};
+// Padding and margin sides (left-to-right text): each physical side competes with the box shorthand, its axis
+// shorthand (padding-block, padding-inline) and the logical side.
+for (const box of ['padding', 'margin']) {
+  for (const [side, axis, logical, index] of [['top', 'block', 'block-start', 0], ['right', 'inline', 'inline-end', 1],
+    ['bottom', 'block', 'block-end', 2], ['left', 'inline', 'inline-start', 3]]) {
+    shorthands[`${box}-${side}`] = [
+      [box, value => { const p = parts(value); return [p[0], p[1] ?? p[0], p[2] ?? p[0], p[3] ?? p[1] ?? p[0]][index]; }],
+      [`${box}-${axis}`, value => { const p = parts(value); return logical.endsWith('start') ? p[0] : p.at(-1); }],
+      [`${box}-${logical}`, value => value]];
+  }
+}
 
 // Cascade order between two declarations for the same element: importance, then specificity, then source order.
 const wins = (a, b) => a.important !== b.important ? a.important
