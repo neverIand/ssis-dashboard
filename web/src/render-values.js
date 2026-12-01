@@ -10,23 +10,15 @@ const typeFamilies = {
 };
 export const parameterTypeFamily = type => Object.hasOwn(typeFamilies, type) ? typeFamilies[type] : 'other';
 
-function mountValueTable(root, { metadata, actions, restoreView = null }, resource) {
+function mountValueTable(root, { metadata, actions }, resource) {
   const parameter = resource === 'parameters', identity = parameter ? 'execution_parameter_id' : 'property_id';
   const valueColumn = parameter ? 3 : 1, enabled = metadata.capabilities.values;
-  const view = mountSectionTable(root, { metadata, actions, restoreView }, {
+  const view = mountSectionTable(root, { metadata, actions }, {
     resource,
     columns: parameter ? 5 : 3,
     identity,
     enabled,
-    capability: true,
-    disclosures: [{
-      saved: 'values',
-      field: 'value',
-      focus: 'valueFocus',
-      summary: 'valueSummary',
-      visible: true
-    }, ...!parameter ? [{ saved: 'paths', field: 'details', focus: 'pathFocus', summary: 'summary' }] : []],
-    focusFallback: ['valueFocus', 'pathFocus', 'flagFocus']
+    capability: true
   });
   const { get, rows, element, text, display } = view;
   const presets = parameter ? [undefined, ...parameterScopes].map(scope => {
@@ -96,10 +88,7 @@ function mountValueTable(root, { metadata, actions, restoreView = null }, resour
         preview,
         truncated,
         value,
-        valueSummary,
         full,
-        details,
-        summary,
         values,
         fullPath,
         noFlags

@@ -29,9 +29,9 @@ function setup(t,get=async (...args)=>response(...args),options={}) {
     api:{get(resource,options){calls.push({resource,...options});return get(resource,options);}},publish:state=>states.push(state)});
   t.after(owner.dispose);return {owner,calls,states,get state(){return states.at(-1);}};
 }
-function screen(t,get=async (...args)=>response(...args),options={}) {
+function screen(t,get=async (...args)=>response(...args)) {
   const dom=detailDOM(),calls=[];
-  const mounted=mountDetail(dom.root,{executionId:'17',metadata,appBase:'/ops/app/',...options,
+  const mounted=mountDetail(dom.root,{executionId:'17',metadata,appBase:'/ops/app/',
     api:{get(resource,options){calls.push({resource,...options});return get(resource,options);}}});
   t.after(mounted.dispose);return {...dom,mounted,calls};
 }
@@ -111,9 +111,28 @@ test('history errors remain scoped including global 404, while invalid cursor fa
     await run.owner.load();await run.owner.section('history').select();fail=true;await run.owner.refresh();
     assert.ok(run.state.response);assert.equal(run.state.history.page!==null,status===503);
   }
-  const run=setup(t,async(resource,options)=>{if(resource!=='history')return response(resource,options);if(options.params.cursor)throw new ApiError('http',{status:400,code:'cursor_expired'});throw new ApiError('http',{status:503});},
-    {restoreHistory:{open:true,query,path:{entries:[null,'expired'],index:1,cohort:{as_of:wireTime,upper_id:'2'}}}});
-  await run.owner.load();assert.equal(run.state.history.pageNumber,1);assert.equal(run.state.history.page,null);assert.equal(run.calls.length,3);
+  let expired = false;
+  const run = setup(t, async (resource, options) => {
+    if (resource !== 'history') return response(resource, options);
+    const { cursor } = options.params;
+    if (expired) {
+      if (cursor) throw new ApiError('http', { status: 400, code: 'cursor_expired' });
+      throw new ApiError('http', { status: 503 });
+    }
+    return cursor ? historyPage([historyRow('1')])
+      : historyPage([historyRow('2')], { has_more: true, next_cursor: 'page-two' });
+  });
+  await run.owner.load(); await run.owner.section('history').select(); await run.owner.section('history').next();
+  assert.equal(run.state.history.pageNumber, 2);
+  assert.equal(run.state.history.page.data[0].execution_id, '1');
+  expired = true;
+  await run.owner.refresh();
+  assert.deepEqual(run.calls.slice(3).map(call => [call.resource, call.params?.cursor]),
+    [['executions/17', undefined], ['history', 'page-two'], ['history', undefined]]);
+  assert.equal(run.state.history.pageNumber, 1);
+  assert.equal(run.state.history.page, null);
+  assert.equal(run.state.history.stale, false);
+  assert.ok(run.state.response);
 });
 
 test('closing pending history preserves queued value reads and late history cannot invalidate the execution',async t=>{
@@ -177,14 +196,12 @@ test('history status drafts survive order changes and refresh; Apply validates n
   click(dom,'history-custom');for(const input of inputs)input.checked=false;const count=dom.calls.length;dom.get('history-filters').dispatchEvent(new Event('submit'));assert.equal(dom.calls.length,count);assert.match(dom.get('history-notice').textContent,/Choose at least one/);
 });
 
-test('live estimate loss clears previous estimate text while keyed link focus, draft and scroll survive refresh',async t=>{
+test('live estimate loss clears previous estimate text while keyed link focus and scroll survive refresh',async t=>{
   let changed=false;const dom=screen(t,async(resource,options)=>resource==='history'?historyPage([historyRow('1',{estimate:changed?null:estimate()})]):response(resource,options));
   await flush();click(dom,'history-toggle');await flush();const row=dom.historyBody.children[0],link=row.children[0].children[0];dom.get('history-scroll').scrollLeft=120;
   changed=true;click(dom,'detail-refresh');link.focus();await flush();assert.equal(dom.historyBody.children[0],row);assert.equal(dom.document.activeElement,link);
   assert.equal(row.children[5].getAttribute('title'), null);
   assert.equal(dom.get('history-scroll').scrollLeft,120);assert.doesNotMatch(row.children[5].textContent,/Mean of|Estimated duration/);assert.equal(row.children[5].children[1].textContent,'');assert.equal(row.children[5].children[1].hidden,true);
-  const checkpoint=dom.mounted.checkpoint();assert.doesNotMatch(JSON.stringify(checkpoint),/Main\.dtsx|Folder|estimate|duration_seconds/);dom.mounted.dispose();
-  const restored=screen(t,undefined,{restoreView:checkpoint});await flush();assert.equal(restored.calls.at(-1).resource,'history');assert.equal(restored.document.activeElement,restored.historyBody.children[0].children[0].children[0]);
 });
 
 test('history navigation preserves only the validated overview selection, and busy inputs cannot mislabel applied order',async t=>{
@@ -255,9 +272,9 @@ test('H3: ended rows show the deviation from the estimate; running rows keep the
 
 const clickNode=node=>node.dispatchEvent(new Event('click'));
 const all='1,2,3,4,5,6,7,8,9';
-function historyScreen(t,rows,{get,restoreView}={}){
+function historyScreen(t,rows,{get}={}){
   const dom=detailDOM(),calls=[],metadata=historyMetadata();
-  const view=mountDetail(dom.root,{metadata,executionId:'17',appBase:'/app/',restoreView,api:{async get(resource,options){
+  const view=mountDetail(dom.root,{metadata,executionId:'17',appBase:'/app/',api:{async get(resource,options){
     calls.push({resource,...options});
     if(resource==='history')return get?get(options):historyPage(rows.filter(row=>options.params.status.split(',').includes(String(row.status.code))),{limit:options.params.limit,direction:options.params.direction});
     if(resource.endsWith('/executables'))return executablePage();
@@ -307,16 +324,6 @@ test('busy history presets cannot send reads or change applied status and retain
   assert.equal(dom.calls.length,count);assert.equal(button.getAttribute('aria-disabled'),'true');
   assert.equal(preset(dom,'all').getAttribute('aria-pressed'),'true');
   wait.resolve(historyPage());await flush();assert.equal(dom.document.activeElement,button);
-});
-
-test('secondary history choices and a preset focus restore after fresh reads without persisting rows',async t=>{
-  const rows=[historyRow('17',{status:{code:4,name:'failed'}})];
-  const dom=historyScreen(t,rows);await openHistory(dom);clickNode(preset(dom,'failed'));await flush();
-  clickNode(dom.get('history-custom'));dom.get('history-choices').children[0].firstChild.focus();
-  const saved=dom.view.checkpoint();assert.doesNotMatch(JSON.stringify(saved),/Main\.dtsx|duration_seconds|sample_count/);dom.view.dispose();
-  const restored=historyScreen(t,rows,{restoreView:saved});await flush();
-  assert.equal(restored.calls.length,2);assert.equal(restored.calls.at(-1).params.status,'4,6');
-  assert.equal(!restored.get('history-status-options').matches(':popover-open'),false);assert.equal(restored.document.activeElement,restored.get('history-choices').children[0].firstChild);
 });
 
 function dispatch(node, type, target, key) {

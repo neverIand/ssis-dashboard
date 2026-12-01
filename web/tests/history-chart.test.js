@@ -8,13 +8,13 @@ import {historyMetadata,historyPage,historyRow,estimate} from './history-fixture
 import {executablePage} from './executable-fixture.js';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-function screen(t,get=async()=>historyPage(),options={}){
-  const dom=detailDOM(),calls=[],view=mountDetail(dom.root,{executionId:'17',metadata:historyMetadata(),appBase:'/ops/app/',...options,
+function screen(t,get=async()=>historyPage()){
+  const dom=detailDOM(),calls=[],view=mountDetail(dom.root,{executionId:'17',metadata:historyMetadata(),appBase:'/ops/app/',
     api:{get(resource,options){calls.push({resource,...options});return resource==='history'?get(options):Promise.resolve(resource.endsWith('/executables')?executablePage():detailResponse('17'));}}});
   t.after(view.dispose);return {...dom,calls,view};
 }
 const click=(dom,key)=>dom.get(key).dispatchEvent(new Event('click'));
-const selected=dom=>dom.view.checkpoint().historyView.chart.selected;
+const selected=dom=>groups(dom).find(node=>node.getAttribute('aria-selected')==='true')?.dataset.executionId??null;
 const choose=(dom,id)=>{const event=new Event('click');Object.defineProperty(event,'target',{value:group(dom,id)});plot(dom).dispatchEvent(event);};
 async function open(dom){await flush();click(dom,'history-toggle');await flush();click(dom,'history-chart-toggle');}
 const plot=dom=>dom.get('history-chart-plot'),groups=dom=>plot(dom).children;
@@ -98,21 +98,19 @@ test('paging plots only the returned bounded page and chooses a valid execution 
 test('transient history errors label a retained chart; denial and malformed data remove plot values and selected anchors',async t=>{
   for(const failure of ['transient','denied','invalid']){
     let failed=false;const dom=screen(t,async()=>{if(failed&&failure!=='invalid')throw new ApiError('http',{status:failure==='denied'?403:503});
-      return historyPage([historyRow('1',{estimate:estimate(),...(failed?{package_name:''}:{})})]);});await open(dom);
+      return historyPage([historyRow('2',{estimate:estimate(),...(failed?{package_name:''}:{})}),historyRow('1')]);});
+    await open(dom);choose(dom,'1');
     failed=true;group(dom,selected(dom)).focus();click(dom,'detail-refresh');await flush();
-    if(failure==='transient'){assert.equal(groups(dom).length,1);assert.match(dom.get('history-status').textContent,/Previous history page shown/);}
-    else {assert.equal(groups(dom).length,0);assert.equal(groups(dom).length,0);assert.equal(dom.view.checkpoint().historyView.chart.selected,null);assert.equal(dom.document.activeElement,dom.get('history-chart-toggle'));}
+    if(failure==='transient'){
+      assert.equal(groups(dom).length,2);assert.equal(selected(dom),'1');
+      assert.match(dom.get('history-status').textContent,/Previous history page shown/);
+    }else{
+      assert.equal(groups(dom).length,0);assert.equal(dom.get('history-chart-selected').textContent,'');
+      assert.equal(dom.document.activeElement,dom.get('history-chart-toggle'));
+      failed=false;click(dom,'history-retry');await flush();
+      assert.equal(selected(dom),'2');
+    }
   }
-});
-
-test('retained chart checkpoint contains only local choices and refetches before restoring exact high-ID selection and focus',async t=>{
-  const rows=[historyRow('9223372036854775807',{estimate:estimate()}),historyRow('9007199254740993')];
-  const dom=screen(t,async()=>historyPage(rows));await open(dom);choose(dom,'9007199254740993');group(dom,selected(dom)).focus();
-  const checkpoint=dom.view.checkpoint();assert.deepEqual(checkpoint.historyView.chart,{open:true,selected:'9007199254740993',focus:'plot'});
-  assert.doesNotMatch(JSON.stringify(checkpoint),/duration_seconds|sample_count|Main\.dtsx|Folder|estimate/);dom.view.dispose();
-  const restored=screen(t,async()=>historyPage(rows),{restoreView:checkpoint});await flush();
-  assert.equal(restored.calls.length,2);assert.equal(selected(restored),'9007199254740993');
-  assert.equal(restored.document.activeElement,group(restored,selected(restored)));
 });
 
 test('maximum history page renders all 200 execution pairs; disposal and late closed history cannot repopulate it',async t=>{
@@ -130,11 +128,13 @@ test('maximum history page renders all 200 execution pairs; disposal and late cl
 test('base execution denial clears chart data and selection together with the whole detail',async t=>{
   const dom=detailDOM();let denied=false;
   const view=mountDetail(dom.root,{executionId:'17',metadata:historyMetadata(),appBase:'/ops/app/',api:{async get(resource){
-    if(resource==='history')return historyPage([historyRow('1',{estimate:estimate()})]);
+    if(resource==='history')return historyPage([historyRow('2',{estimate:estimate()}),historyRow('1')]);
     if(denied)throw new ApiError('http',{status:403});return detailResponse('17');
-  }}});t.after(view.dispose);await open(dom);assert.equal(groups(dom).length,1);
-  denied=true;click(dom,'detail-refresh');await flush();assert.equal(groups(dom).length,0);assert.equal(dom.get('history-chart-panel').hidden,true);
-  assert.equal(groups(dom).length,0);assert.equal(view.checkpoint().historyView.chart.selected,null);
+  }}});t.after(view.dispose);await open(dom);choose(dom,'1');assert.equal(selected(dom),'1');
+  denied=true;click(dom,'detail-refresh');await flush();
+  assert.equal(groups(dom).length,0);assert.equal(dom.get('history-chart-panel').hidden,true);
+  assert.equal(dom.get('history-chart-selected').textContent,'');
+  denied=false;click(dom,'detail-refresh');await flush();assert.equal(selected(dom),'2');
 });
 
 const clickNode=node=>node.dispatchEvent(new Event('click'));
@@ -144,9 +144,9 @@ function interaction(svg,type,target,key){
   if(key!==undefined)Object.defineProperty(event,'key',{value:key});
   svg.dispatchEvent(event);return event;
 }
-function historyScreen(t,rows,{get,restoreView}={}){
+function historyScreen(t,rows,{get}={}){
   const dom=detailDOM(),calls=[],metadata=historyMetadata();
-  const view=mountDetail(dom.root,{metadata,executionId:'17',appBase:'/app/',restoreView,api:{async get(resource,options){
+  const view=mountDetail(dom.root,{metadata,executionId:'17',appBase:'/app/',api:{async get(resource,options){
     calls.push({resource,...options});
     if(resource==='history')return get?get(options):historyPage(rows.filter(row=>options.params.status.split(',').includes(String(row.status.code))),{limit:options.params.limit,direction:options.params.direction});
     if(resource.endsWith('/executables'))return executablePage();

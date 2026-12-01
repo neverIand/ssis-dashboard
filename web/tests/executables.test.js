@@ -216,20 +216,6 @@ test('switching execution IDs rejects a previous section response, including an 
   assert.equal(page.data[0].execution_id, '17');
 });
 
-test('retained section checkpoints contain paths/query only and revalidate base before a saved page', async t => {
-  const api = async (resource, { params }) => resource.endsWith('/executables')
-    ? executablePage([executable(params.cursor ? '2' : '1')], { has_more: !params.cursor, next_cursor: params.cursor ? null : 'entry-A' })
-    : detailResponse('17');
-  const first = setup(t, api); await first.owner.load(); await first.owner.section('executables').select(); await first.owner.section('executables').next();
-  const saved = first.owner.section('executables').checkpoint();
-  assert.doesNotMatch(JSON.stringify(saved), /execution_path|Task|statistics_id"\s*:/);
-  first.owner.dispose();
-  const returned = setup(t, api, { restoreExecutables: saved }); await returned.owner.load();
-  assert.deepEqual(returned.calls.map(call => call.resource), ['executions/17', 'executions/17/executables']);
-  assert.equal(returned.calls[1].params.cursor, 'entry-A');
-  assert.equal(returned.state.executables.pageNumber, 2);
-});
-
 test('an end before its start is accepted with a NULL duration', () => {
   const page = executablePage([executable('1', { ended_at: '2026-01-01T00:00:00.0000000Z', duration_seconds: null })]);
   assert.equal(readExecutablePage(page, '17', query, metadata(), display), page);

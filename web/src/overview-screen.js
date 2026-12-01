@@ -9,13 +9,12 @@ export function statusChoiceOrder(statuses) {
   return statuses.toSorted((a, b) => rank(a) - rank(b));
 }
 
-export function mountOverviewScreen(root, saved = null) {
+export function mountOverviewScreen(root) {
   const document = root.ownerDocument;
   root.querySelector('#overview-filters fieldset').disabled = true;
   for (const selector of ['[data-reset-filters]',
     '[data-overview-refresh]', '[data-poll-toggle]']) root.querySelector(selector).disabled = true;
   for (const control of root.querySelectorAll('[data-order]')) control.disabled = true;
-  let checkpoint = () => null;
   const dispose = mountBootstrap(root, { ready(metadata, api, config, serverTime) {
     const options = [{ code: '', name: 'All statuses' }, ...statusChoiceOrder(metadata.execution_statuses)];
     root.querySelector('[data-status-choices]').replaceChildren(...options.map((item) => {
@@ -31,13 +30,11 @@ export function mountOverviewScreen(root, saved = null) {
     }));
     let filters;
     const overview = mountOverview(root, { metadata, api, appBase: config.app_base, serverTime,
-      retainedPaths: saved?.paths, restoreView: saved?.view, onSelect: changes => filters.select(changes) });
-    if (saved) { saved.paths.length = 0; saved.view = null; }
-    checkpoint = overview.checkpoint;
+      onSelect: changes => filters.select(changes) });
     filters = mountFilters(root, { metadata, api, appBase: config.app_base, effectiveWindow: overview.effectiveWindow,
       isRefreshPaused: () => overview.autoPaused,
       onApplied: (selection, options) => { void overview.apply(selection, options); } });
     return () => { filters.dispose(); overview.dispose(); };
   } });
-  return { dispose, checkpoint: () => checkpoint() };
+  return { dispose };
 }

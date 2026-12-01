@@ -2,9 +2,9 @@ import { eventQuery } from './events.js';
 import { clippedText } from './observation-page.js';
 import { mountSectionTable } from './section-table.js';
 
-export function mountEvents(root, { metadata, actions, restoreView = null }) {
+export function mountEvents(root, { metadata, actions }) {
   const enabled = metadata.capabilities.events;
-  const view = mountSectionTable(root, { metadata, actions, restoreView }, {
+  const view = mountSectionTable(root, { metadata, actions }, {
     resource: 'events',
     columns: 3,
     identity: 'event_id',
@@ -24,15 +24,7 @@ export function mountEvents(root, { metadata, actions, restoreView = null }) {
       'reset',
       'scroll'
     ],
-    sorts: [{ key: 'message_time', label: 'Time', header: true }, { key: 'event_id', label: 'Event ID' }],
-    disclosures: [{
-      saved: 'messages',
-      field: 'message',
-      focus: 'messageFocus',
-      summary: 'messageSummary',
-      visible: true
-    }, { saved: 'sources', field: 'details', focus: 'sourceFocus', summary: 'summary' }],
-    focusFallback: ['messageFocus', 'sourceFocus']
+    sorts: [{ key: 'message_time', label: 'Time', header: true }, { key: 'event_id', label: 'Event ID' }]
   });
   const { get, controls, rows, display, element, text, listen, notice, status } = view;
   const { kind, q, apply, reset } = controls;
@@ -62,13 +54,12 @@ export function mountEvents(root, { metadata, actions, restoreView = null }) {
   let applied = null;
   const literal = (value) => value === null ? '—' : value === '' ? '(empty)' : String(value);
   const label = (value) => value === 'all' ? 'All events' : value.charAt(0).toUpperCase() + value.slice(1).replaceAll('-', ' ');
-  // Replace, not append: a back/forward-cache restore mounts this view again on the same DOM.
   kind.replaceChildren(...metadata.event_kinds.map((value) => {
     const option = element('option', label(value));
     option.value = value;
     return option;
   }));
-  q.value = view.returning?.draft?.q ?? '';
+  q.value = '';
   kind.value = 'all';
   const showDraft = () => {
     apply.className = q.value !== (applied?.q ?? '') ? 'button-primary' : '';
@@ -129,11 +120,8 @@ export function mountEvents(root, { metadata, actions, restoreView = null }) {
         copy,
         copyText: '',
         message,
-        messageSummary,
         full,
         truncated,
-        details,
-        summary,
         values
       };
       rows.set(item.event_id, row);
@@ -199,9 +187,9 @@ export function mountEvents(root, { metadata, actions, restoreView = null }) {
     emptyMessage: (page, number) => number > 1 ? 'No events remain on this page. Use Previous or First page.'
       : page.meta.availability === 'not-recorded' ? 'No events recorded. Logging was disabled.'
         : page.meta.availability === 'unknown' ? 'No matching events. Recording coverage is unknown.' : 'No matching events.',
-    filters(state, returning) {
+    filters(state) {
       kind.value = state.query.kind;
-      if (!applied && !returning?.draft || applied && applied.q !== state.query.q) q.value = state.query.q ?? '';
+      if (!applied || applied.q !== state.query.q) q.value = state.query.q ?? '';
       applied = state.query;
       reset.hidden = applied.kind === 'all' && applied.q === null;
       showDraft();
@@ -212,7 +200,6 @@ export function mountEvents(root, { metadata, actions, restoreView = null }) {
       return `Page ${display.count(state.pageNumber)} · ${display.count(page.data.length)} events${coverage}`
         + (page.meta.has_unidentified_events ? ' · Some matching events have no public numeric ID and cannot be paged.' : '');
     },
-    checkpoint: () => ({ draft: { q: q.value } }),
     clearStatus() {
       status.textContent = notice.textContent = q.value = status.title = '';
     },

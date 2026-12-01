@@ -73,9 +73,8 @@ test('event DTO preserves precise IDs/time, literal NULL/empty text, unknown cod
   }
 });
 
-test('disabled events never request data, including restored or programmatic opening, filtering and refresh', async t => {
-  const run = setup(t, async resource => detailResponse(resource.split('/')[1]), { metadata: eventMetadata(false),
-    restoreEvents: { open: true, query, path: { entries: [null], index: 0 } } });
+test('disabled events never request data through programmatic opening, filtering or refresh', async t => {
+  const run = setup(t, async resource => detailResponse(resource.split('/')[1]), { metadata: eventMetadata(false) });
   await run.owner.load(); await run.owner.section('events').select(); await run.owner.section('events').applyEvents({ kind: 'errors' });
   await run.owner.refresh(); assert.equal(run.calls.length, 2); assert.equal(run.state.events.open, false);
   assert.equal(run.state.events.page, null);
@@ -225,19 +224,6 @@ test('keyed event rows keep literal text, expanded source/message and current fo
   assert.match(row.textContent, /<b>updated<\/b>/); assert.equal(row.children[0].firstChild.getAttribute('datetime'), wireTime);
 });
 
-test('retained event state holds only user query/view anchors and revalidates; disabled metadata drops it', async t => {
-  const run = mounted(t, async (resource, { params }) => response(resource, params)); await flush(); run.action('toggle'); await flush();
-  run.dom.get('events-q').value = 'unapplied draft'; const saved = run.screen.checkpoint();
-  assert.doesNotMatch(JSON.stringify(saved), /literal|source_name|Probe.dtsx/);
-  // message_time is the public sort token, not a retained observation timestamp.
-  assert.equal(saved.eventView.draft.q, 'unapplied draft'); run.screen.dispose();
-  const next = mounted(t, async (resource, { params }) => response(resource, params), { restoreView: saved }); await flush();
-  assert.equal(next.dom.get('events-q').value, 'unapplied draft'); assert.equal(next.calls.at(-1).resource, 'executions/17/events');
-  const off = mounted(t, async resource => response(resource), { restoreView: saved, metadata: eventMetadata(false) }); await flush();
-  assert.equal(off.calls.length, 2); assert.equal(off.dom.get('events-toggle').disabled, true); assert.equal(off.dom.eventBody.children.length, 1);
-  assert.equal(off.dom.get('events-q').value, '');
-});
-
 test('event denial clears row text with a connected focus fallback; 404 also clears the visible entry heading', async t => {
   let failure = null;
   const run = mounted(t, async resource => {
@@ -255,19 +241,18 @@ test('event denial clears row text with a connected focus fallback; 404 also cle
   assert.equal(run.dom.field('status').hidden, true);
 });
 
-test('retained message/source expansion restores after a fresh read and missing message focus uses the table', async t => {
+test('refresh moves focus to the Events table when its message disclosure becomes hidden', async t => {
   let long = true;
-  const get = async resource => resource.endsWith('/events') ? eventPage([eventRow('1', { message: long ? 'x'.repeat(200) : 'short' })]) : response(resource);
-  const first = mounted(t, get); await flush(); first.action('toggle'); await flush();
-  const row = first.dom.eventBody.firstChild, message = row.children[2].children[1], source = row.children[1].children[1];
+  const get = async resource => resource.endsWith('/events')
+    ? eventPage([eventRow('1', { message: long ? 'x'.repeat(200) : 'short' })]) : response(resource);
+  const run = mounted(t, get); await flush(); run.action('toggle'); await flush();
+  const row = run.dom.eventBody.firstChild, message = row.children[2].children[1], source = row.children[1].children[1];
   message.open = source.open = true; message.firstChild.focus();
-  const saved = first.screen.checkpoint(); first.screen.dispose();
-  const next = mounted(t, get, { restoreView: saved }); await flush();
-  assert.equal(next.dom.eventBody.firstChild.children[2].children[1].open, true);
-  assert.equal(next.dom.eventBody.firstChild.children[1].children[1].open, true);
   long = false;
-  const short = mounted(t, get, { restoreView: saved }); await flush();
-  assert.equal(short.dom.document.activeElement, short.dom.get('events-scroll'));
+  run.dom.get('detail-refresh').dispatchEvent(new Event('click')); await flush();
+  assert.equal(run.dom.eventBody.firstChild, row);
+  assert.equal(message.hidden, true); assert.equal(message.open, false); assert.equal(source.open, true);
+  assert.equal(run.dom.document.activeElement, run.dom.get('events-scroll'));
 });
 
 const failed = (errors = 2) => {

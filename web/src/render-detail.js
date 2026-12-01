@@ -13,7 +13,7 @@ import { inlineStatus, modified, pollingButton } from './ui.js';
 import { readHistoryReturn } from './history-navigation.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
 
-export function mountDetail(root, { api, metadata, executionId, appBase, restoreView = null }) {
+export function mountDetail(root, { api, metadata, executionId, appBase }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -46,16 +46,9 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
   const restorePosition = value => {
     if (window.scrollX !== value.x || window.scrollY !== value.y) window.scrollTo(value.x, value.y);
   };
-  const focusTargets = { refresh, toggle, overview: returnLink, legacy: root.querySelector('[data-legacy-detail-link]'),
-    executables: root.querySelector('[data-executables-toggle]'), children: root.querySelector('[data-children-toggle]'),
-    events: root.querySelector('[data-events-toggle]'), parameters: root.querySelector('[data-parameters-toggle]'),
-    overrides: root.querySelector('[data-overrides-toggle]'), history: root.querySelector('[data-history-toggle]'), main };
-  let returning = restoreView?.executionId === executionId ? restoreView : null;
-  let autoPaused = returning ? returning.autoPaused === true : readRefreshPause(window);
-  const initialPosition = position(), initialFocus = document.activeElement;
-  let rendered = null, activeTab = null;
-  const tabView = mountDetailTabs(root, { metadata, revealInitial: !returning,
-    select: target => { void loader.selectTab(target); } });
+  let autoPaused = readRefreshPause(window);
+  let rendered = null;
+  const tabView = mountDetailTabs(root, { metadata, select: target => { void loader.selectTab(target); } });
   const breadcrumb = Object.fromEntries(['folder', 'project'].map(key =>
     [key, root.querySelector(`[data-detail-breadcrumb="${key}"]`)]));
   const countLinks = [...root.querySelectorAll('[data-event-count-link]')];
@@ -94,17 +87,15 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
     next: () => { void loader.section(key).next(); },
     latest: () => { void loader.section(key).latest(); },
   });
-  const executableView = mountObservationTable(root, { metadata, restoreView: returning?.executableView,
-    actions: actionsFor('executables') });
-  const childView = mountObservationTable(root, { metadata, resource: 'children', restoreView: returning?.childView,
+  const executableView = mountObservationTable(root, { metadata, actions: actionsFor('executables') });
+  const childView = mountObservationTable(root, { metadata, resource: 'children',
     actions: actionsFor('children') });
-  const eventView = mountEvents(root, { metadata, restoreView: returning?.eventView,
+  const eventView = mountEvents(root, { metadata,
     actions: { ...actionsFor('events'), apply: query => { void loader.section('events').applyEvents(query); } } });
-  const parameterView = mountParameters(root, { metadata, restoreView: returning?.parameterView,
+  const parameterView = mountParameters(root, { metadata,
     actions: { ...actionsFor('parameters'), scope: scope => { void loader.section('parameters').applyScope(scope); } } });
-  const overrideView = mountOverrides(root, { metadata, restoreView: returning?.overrideView,
-    actions: actionsFor('overrides') });
-  const historyView = mountHistory(root, { metadata, executionId, restoreView: returning?.historyView,
+  const overrideView = mountOverrides(root, { metadata, actions: actionsFor('overrides') });
+  const historyView = mountHistory(root, { metadata, executionId,
     navigation: { appBase, origin: window.location.origin, metadata, selection: destination.selection ?? defaultSelection(metadata) },
     actions: actionsFor('history') });
   const clear = () => {
@@ -167,9 +158,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
     firstErrorMessage.textContent = earliestError.excerpt;
   }
   const loader = createDetailLoader({ api, metadata, executionId, autoRefresh: !autoPaused,
-    initialTab: readDetailFragment(window.location.hash, metadata) ?? returning?.activeTab ?? {},
-    restoreExecutables: returning?.executables, restoreChildren: returning?.children, restoreEvents: returning?.events,
-    restoreParameters: returning?.parameters, restoreOverrides: returning?.overrides, restoreHistory: returning?.history,
+    initialTab: readDetailFragment(window.location.hash, metadata) ?? {},
     visible: document.visibilityState !== 'hidden', publish(state) {
     const currentPosition = rendered !== null ? position() : null;
     const focused = document.activeElement;
@@ -179,7 +168,6 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
     toggle.disabled = state.terminal;
     toggle.hidden = state.terminal;
     if (state.terminal && focused === toggle) refresh.focus({ preventScroll: true });
-    focusTargets.toggle = state.terminal ? refresh : toggle;
     refresh.setAttribute('aria-disabled', String(state.busy));
     refresh.setAttribute('data-refreshing', String(state.busy && state.refreshing === true));
     autoPaused = state.poll.paused;
@@ -256,21 +244,8 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
     if (metadata.capabilities.events && state.response) showEarliestError(state.events, state.response.data.event_counts);
     else hideEarliestError();
     tabView.render(state);
-    activeTab = state.activeTab ? { tab: state.activeTab,
-      ...(state.activeTab === 'events' ? { kind: state.events.query.kind } : {}) } : null;
     if (content.hidden && protectedFocus) main.focus({ preventScroll: true });
     if (currentPosition) restorePosition(currentPosition);
-    if (returning && !state.busy) {
-      if (state.response) {
-        if (document.activeElement === initialFocus && (!initialFocus || initialFocus === document.body
-            || initialFocus === focusTargets[returning.focus])) {
-          focusTargets[returning.focus]?.focus({ preventScroll: true });
-        }
-        const current = position();
-        if (current.x === initialPosition.x && current.y === initialPosition.y) restorePosition(returning.position);
-      }
-      returning = null;
-    }
     tabView.reveal();
   } });
   const load = () => { void loader.load(); };
@@ -284,16 +259,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
   toggle.addEventListener('click', togglePolling);
   document.addEventListener('visibilitychange', visibilityChanged);
   load();
-  return { checkpoint() {
-    return { executionId, autoPaused, activeTab, position: position(), executables: loader.section('executables').checkpoint(),
-      executableView: executableView.checkpoint(),
-      children: loader.section('children').checkpoint(), childView: childView.checkpoint(),
-      events: loader.section('events').checkpoint(), eventView: eventView.checkpoint(),
-      parameters: loader.section('parameters').checkpoint(), parameterView: parameterView.checkpoint(),
-      overrides: loader.section('overrides').checkpoint(), overrideView: overrideView.checkpoint(),
-      history: loader.section('history').checkpoint(), historyView: historyView.checkpoint(),
-      focus: Object.keys(focusTargets).find(key => focusTargets[key] === document.activeElement) ?? null };
-  }, dispose() {
+  return { dispose() {
     loader.dispose();
     executableView.dispose();
     childView.dispose();
@@ -310,7 +276,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase, restore
     refresh.disabled = toggle.disabled = true;
     pollStatus.textContent = '';
     pollStatus.title = '';
-    returning = rendered = null;
+    rendered = null;
     clear();
   } };
 }

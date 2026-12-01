@@ -1,6 +1,6 @@
 import { detailTabs, detailFragment, readDetailFragment, defaultDetailTab, tabAllowed } from './detail-navigation.js';
 
-export function mountDetailTabs(root, { metadata, select, revealInitial = true }) {
+export function mountDetailTabs(root, { metadata, select }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const tabs = detailTabs.map(([key, label]) => ({ key, label,
@@ -14,7 +14,7 @@ export function mountDetailTabs(root, { metadata, select, revealInitial = true }
     pendingReveal = { target, focus, x: window.scrollX, y: window.scrollY, origin: document.activeElement };
   };
   const initial = readDetailFragment(window.location.hash, metadata);
-  if (revealInitial && window.scrollX === 0 && window.scrollY === 0 && canFollow(initial)) remember(initial, false);
+  if (window.scrollX === 0 && window.scrollY === 0 && canFollow(initial)) remember(initial, false);
   function reveal() {
     if (!pendingReveal || !current) return;
     const { target, focus, x, y, origin } = pendingReveal;
@@ -24,7 +24,7 @@ export function mountDetailTabs(root, { metadata, select, revealInitial = true }
         && current.events.query.kind !== (target.kind ?? 'all')) || window.scrollX !== x || window.scrollY !== y
         || (document.activeElement !== origin && document.activeElement !== button)) return;
     if (focus) button.focus({ preventScroll: true });
-    // No animation, including when reduced motion is requested. Reveal once, after view restoration.
+    // Reveal once without animation, including when reduced motion is requested.
     button.scrollIntoView?.({ behavior: 'instant', block: 'start', inline: 'nearest' });
   }
   function follow(target, { focus = false } = {}) {

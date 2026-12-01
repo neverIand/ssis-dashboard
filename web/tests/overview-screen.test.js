@@ -15,7 +15,8 @@ const metadata = timelineMetadata();
 function screenDOM(search = '') {
   const list = overviewDOM(), filters = filtersDOM(metadata, search);
   const { root, document } = list, window = filters.window, find = root.querySelector;
-  Object.assign(window, { scrollX: 0, scrollY: 0, scrollTo(x, y) { this.scrollX = x; this.scrollY = y; } });
+  const { innerHeight, getComputedStyle, scrollTo } = list.window;
+  Object.assign(window, { scrollX: 0, scrollY: 0, innerHeight, getComputedStyle, scrollTo });
   Object.assign(document, { defaultView: window, location: window.location,
     getElementById: id => id === 'app-config'
       ? { textContent: JSON.stringify({ api_base: '/dashboard/api/v1/', app_base: '/dashboard/app/' }) } : null });
@@ -37,7 +38,7 @@ function screenDOM(search = '') {
     statuses: () => filters.get('#status').children };
 }
 
-function serve(t) {
+function serve(t, { paged = false } = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async url => {
     const resource = url.pathname.replace('/dashboard/api/v1/', ''), params = Object.fromEntries(url.searchParams);
@@ -48,34 +49,37 @@ function serve(t) {
       meta: { ...envelope().meta, from: null, to: null, limit: Number(params.limit), sort: 'name', direction: 'asc',
         has_more: false, next_cursor: null } });
     const bounds = { from: params.from ?? timelineFrom, to: params.to ?? timelineTo };
-    if (resource === 'executions') return jsonResponse(overviewPage({ ...bounds, sort: params.sort ?? 'execution_id',
-      direction: params.direction ?? 'desc', limit: Number(params.limit ?? 50) }));
+    if (resource === 'executions') {
+      const hasMore = paged && !params.cursor;
+      return jsonResponse(overviewPage({ ...bounds, sort: params.sort ?? 'execution_id',
+        direction: params.direction ?? 'desc', limit: Number(params.limit ?? 50),
+        has_more: hasMore, next_cursor: hasMore ? `next-${params.sort}` : null }));
+    }
     if (resource === 'metrics/summary') return jsonResponse(timelineSummary(bounds));
     return jsonResponse(timelinePage(undefined, bounds));
   });
   return { calls, lists: () => calls.filter(call => call.resource === 'executions') };
 }
 
-async function mounted(t, saved, search, state = null) {
-  const dom = screenDOM(search), api = serve(t);
+async function mounted(t, search, state = null, options) {
+  const dom = screenDOM(search), api = serve(t, options);
   dom.window.history.state = state;
-  const screen = mountOverviewScreen(dom.root, saved);
+  const screen = mountOverviewScreen(dom.root);
   t.after(screen.dispose);
   return { dom, api, screen };
 }
 
-test('controls stay disabled and nothing is saved until settings load; then the list is read once', async t => {
-  const { dom, api, screen } = await mounted(t);
+test('controls stay disabled until settings load; then the list is read once', async t => {
+  const { dom, api } = await mounted(t);
   const early = [dom.filters.get('fieldset'), dom.filters.get('[data-reset-filters]'), dom.list.get('overview-refresh'),
     dom.list.get('poll-toggle'), ...dom.order];
   assert.deepEqual(early.map(node => node.disabled), early.map(() => true));
-  assert.equal(screen.checkpoint(), null);
+  assert.equal(api.lists().length, 0);
   await settle();
   assert.equal(dom.root.dataset.startup, 'ready');
   assert.equal(dom.filters.get('fieldset').disabled, false);
   assert.deepEqual(api.calls.map(call => call.resource), ['meta', 'server', 'executions', 'metrics/summary']);
   assert.equal(dom.list.body.children.length, 1);
-  assert.notEqual(screen.checkpoint(), null);
 });
 
 test('status choices come from the settings, common statuses first, with only All statuses ticked', async t => {
@@ -88,7 +92,7 @@ test('status choices come from the settings, common statuses first, with only Al
 });
 
 test('an address the filters reject leaves the list empty and the untouched choices as built', async t => {
-  const { dom, api } = await mounted(t, null, '?sort=unknown');
+  const { dom, api } = await mounted(t, '?sort=unknown');
   await settle();
   assert.equal(dom.filters.get('fieldset').disabled, true);
   assert.equal(dom.filters.get('[data-recover-filters]').hidden, false);
@@ -99,7 +103,7 @@ test('an address the filters reject leaves the list empty and the untouched choi
 
 test('Overview records pause and resume on the current entry and carries the pause into a selection change', async t => {
   const entry = { other: { marker: 'overview' } };
-  const { dom, screen } = await mounted(t, null, '?limit=25#main-content', entry);
+  const { dom } = await mounted(t, '?limit=25#main-content', entry);
   const { history, location } = dom.window;
   const writes = trackStorageWrites(dom.window);
   const toggle = () => dom.list.get('poll-toggle').dispatchEvent(new Event('click'));
@@ -112,7 +116,7 @@ test('Overview records pause and resume on the current entry and carries the pau
   assert.deepEqual(history.pushes, []);
   dom.header('created_at').click();
   await settle();
-  assert.equal(screen.checkpoint().view.autoPaused, true);
+  assert.equal(dom.list.get('poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   assert.deepEqual(history.pushes, ['/dashboard/app/?sort=created_at&limit=25#main-content']);
   assert.deepEqual(history.state, { autoRefreshPaused: true });
   const beforeResume = location.href;
@@ -126,9 +130,10 @@ test('Overview records pause and resume on the current entry and carries the pau
 test('fresh Overview reads only a boolean entry pause and filter URL replacements preserve it', async t => {
   for (const state of [null, { autoRefreshPaused: 'true' }, { autoRefreshPaused: 1 },
     { autoRefreshPaused: false }, { autoRefreshPaused: true, other: 'overview' }]) {
-    const { dom, screen } = await mounted(t, null, '?limit=050#main-content', state);
+    const { dom, screen } = await mounted(t, '?limit=050#main-content', state);
     await settle();
-    assert.equal(screen.checkpoint().view.autoPaused, state?.autoRefreshPaused === true);
+    const label = state?.autoRefreshPaused === true ? 'Resume auto refresh' : 'Pause auto refresh';
+    assert.equal(dom.list.get('poll-toggle').getAttribute('aria-label'), label);
     assert.equal(dom.window.location.search, '');
     assert.equal(dom.window.location.hash, '#main-content');
     assert.deepEqual(dom.window.history.state, state);
@@ -136,14 +141,14 @@ test('fresh Overview reads only a boolean entry pause and filter URL replacement
     screen.dispose();
   }
   const state = { autoRefreshPaused: true, other: 'overview' };
-  const { dom, screen } = await mounted(t, null, '?sort=unknown', state);
+  const { dom } = await mounted(t, '?sort=unknown', state);
   await settle();
   dom.filters.click('[data-recover-filters]');
   await settle();
   assert.equal(dom.window.location.search, '');
   assert.deepEqual(dom.window.history.state, state);
   assert.deepEqual(dom.window.history.pushes, []);
-  assert.equal(screen.checkpoint().view.autoPaused, true);
+  assert.equal(dom.list.get('poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
 });
 
 test('a filter-side change reaches the list, and a list-side change goes back through the filters', async t => {
@@ -170,44 +175,37 @@ test('the Created filter opens on the window the list is showing', async t => {
   assert.deepEqual(['#from', '#to'].map(key => dom.filters.get(key).value), [timelineFrom, timelineTo]);
 });
 
-test('a saved checkpoint is handed to the list once and then emptied', async t => {
-  const first = await mounted(t);
+test('Overview Back and Forward reuse page paths within the document and a fresh document starts at page one', async t => {
+  const { dom, screen, api } = await mounted(t, '', null, { paged: true });
+  const next = () => dom.list.get('executions-next').dispatchEvent(new Event('click'));
   await settle();
-  first.dom.header('created_at').click(); await settle();
-  const saved = first.screen.checkpoint();
-  assert.equal(saved.paths.length, 2);
-  assert.equal(saved.view.autoPaused, false);
-  const keys = saved.paths.map(([key]) => key);
-  first.screen.dispose();
-  saved.view.autoPaused = true;
-  saved.view.position = { x: 0, y: 240, left: 0, top: 0 };
-  // The restarted document has the same address, so the filters apply it as a restore.
-  const second = await mounted(t, saved, '?sort=created_at', { autoRefreshPaused: false });
+  next(); await settle();
+  assert.equal(api.lists().at(-1).params.cursor, 'next-execution_id');
+  dom.header('created_at').click(); await settle();
+  assert.equal(api.lists().at(-1).params.cursor, undefined);
+  next(); await settle();
+  assert.equal(api.lists().at(-1).params.cursor, 'next-created_at');
+  dom.list.get('poll-toggle').dispatchEvent(new Event('click'));
+  for (const [search, sort] of [['', 'execution_id'], ['?sort=created_at', 'created_at']]) {
+    const reads = api.lists().length;
+    dom.filters.restore(search);
+    await settle();
+    assert.deepEqual(api.lists().slice(reads).map(call => [call.params.sort, call.params.cursor]), [[sort, `next-${sort}`]]);
+    assert.match(dom.list.get('executions-status').textContent, /^Page 2/);
+    assert.deepEqual(dom.window.history.state, { autoRefreshPaused: true });
+  }
+  screen.dispose();
+  const fresh = await mounted(t, dom.window.location.search, dom.window.history.state, { paged: true });
   await settle();
-  // Request paths and view state were consumed, so a later settings reload cannot replay them.
-  assert.deepEqual(saved, { paths: [], view: null });
-  // The filters' restore option reached the list: the saved page position was put back.
-  assert.equal(second.dom.window.scrollY, 240);
-  const again = second.screen.checkpoint();
-  assert.equal(again.view.autoPaused, true);
-  // The restarted screen only read the restored order, so the other path can only have come from what was saved.
-  assert.deepEqual(second.api.lists().map(call => call.params.sort), ['created_at']);
-  assert.deepEqual(again.paths.map(([key]) => key).sort(), [...keys].sort());
-  assert.deepEqual(second.dom.window.history.state, { autoRefreshPaused: false });
-  second.dom.header('created_at').click();
-  await settle();
-  assert.deepEqual(second.dom.window.history.state, { autoRefreshPaused: true }, 'new entries use the live pause');
-  second.screen.dispose();
-  again.view.autoPaused = false;
-  const third = await mounted(t, again, '?sort=created_at', { autoRefreshPaused: true });
-  await settle();
-  assert.equal(third.screen.checkpoint().view.autoPaused, false);
+  assert.deepEqual(fresh.api.lists().map(call => [call.params.sort, call.params.cursor]), [['created_at', undefined]]);
+  assert.match(fresh.dom.list.get('executions-status').textContent, /^Page 1/);
+  assert.equal(fresh.dom.list.get('poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
 });
 
 test('both sides get the API client, the application path and the server clock', async t => {
   // The server clock runs on with elapsed time; hold the elapsed time still so the instants are exact.
   t.mock.method(performance, 'now', () => 0);
-  const { dom, api } = await mounted(t, null, '?created=24h');
+  const { dom, api } = await mounted(t, '?created=24h');
   await settle();
   // Server clock to the list: a relative range is resolved from the settings response time, not the browser's.
   assert.deepEqual([api.lists()[0].params.from, api.lists()[0].params.to], ['2026-10-16T16:00:00.1234567Z', wireTime]);

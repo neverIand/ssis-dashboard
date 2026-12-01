@@ -61,8 +61,6 @@ export function readExecutionDetail(response, executionId, display) {
 
 export function createDetailLoader({ api, executionId, metadata, publish, timeoutMs = 30000,
   autoRefresh = true, visible = true, pollIntervalMs = 30000, maxPollIntervalMs = 300000,
-  restoreExecutables = null, restoreChildren = null, restoreEvents = null,
-  restoreParameters = null, restoreOverrides = null, restoreHistory = null,
   initialTab = null }) {
   if (executionId === null) throw new TypeError('Missing execution ID.');
   formatId(executionId);
@@ -87,18 +85,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       limit: metadata.limits.default_limit, ...(key === 'events' ? { kind: 'all', q: null } : {}) },
     phase: 'idle', page: null, error: null, stale: false, notice: '' });
   let paths = Object.fromEntries(keys.map(key => [key, emptyPath()]));
-  const sections = Object.fromEntries(keys.map(key => {
-    let section = initialSection(key);
-    const saved = { executables: restoreExecutables, children: restoreChildren, events: restoreEvents,
-      parameters: restoreParameters, overrides: restoreOverrides, history: restoreHistory }[key];
-    if (saved && allowed(key) && (saved.open || key === 'parameters')) {
-      try {
-        section = { ...section, open: saved.open === true, query: definitions[key].query(saved.query, metadata) };
-        if (saved.path) paths[key] = { ...saved.path, entries: [...saved.path.entries] };
-      } catch { section = initialSection(key); paths[key] = emptyPath(); }
-    }
-    return [key, section];
-  }));
+  const sections = Object.fromEntries(keys.map(key => [key, initialSection(key)]));
   let active = null, disposed = false, generation = 0, tabInitialized = false;
   let state = { phase: 'idle', executionId, response: null, terminal: false, error: null, stale: false,
     operation: 'initial', sectionBusy: null, activeTab: null, ...sections };
@@ -323,13 +310,11 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     emit({});
     return needsBase ? run() : sectionAction(key, { keep: false });
   }
-  const checkpoint = key => ({ open: state[key].open, query: { ...state[key].query },
-    path: { ...paths[key], entries: [...paths[key].entries] } });
   const retry = key => state.phase === 'error' ? load() : sectionAction(key);
   const sectionActions = Object.fromEntries(keys.map(key => [key, {
     select: () => toggleSection(key), order: changes => orderSection(key, changes),
     next: () => next(key), previous: () => previous(key), latest: () => latest(key),
-    retry: () => retry(key), checkpoint: () => checkpoint(key),
+    retry: () => retry(key),
     ...(key === 'events' ? { applyEvents: changes => applySection(key, changes) }
       : key === 'parameters' ? { applyScope: scope => applySection(key, { scope }) } : {}),
   }]));

@@ -4,7 +4,7 @@ import { chartAttribute as attribute, mountChartInteraction, renderChartAxes } f
 import { reserveLoadingSpace } from './loading-space.js';
 import { timestampTicks } from './selection.js';
 
-export function mountTimeline(root, { metadata, actions, restoreView = null }) {
+export function mountTimeline(root, { metadata, actions }) {
   const document = root.ownerDocument, get = (key) => root.querySelector(`[data-timeline-${key}]`);
   const controls = Object.fromEntries(['toggle', 'bucket', 'choice', 'retry', 'scroll'].map((key) => [key, get(key)]));
   const { toggle, bucket, choice, retry, scroll } = controls;
@@ -19,17 +19,12 @@ export function mountTimeline(root, { metadata, actions, restoreView = null }) {
   const body = get('table').querySelector('tbody'), rows = new Map(), listeners = [];
   const display = createDisplay({ timeZone: metadata.display_timezone });
   const label = (instant) => display.timestamp(instant);
-  const initialFocus = document.activeElement, initialPosition = {
-    left: scroll.scrollLeft,
-    top: scroll.scrollTop
-  };
   const reserveSpace = reserveLoadingSpace(panel);
   const reserveTableSpace = reserveLoadingSpace(scroll);
   // Emptying the bucket options would shrink this content-sized control and rewrap the toolbar.
   const reserveChoiceWidth = reserveLoadingSpace(choice.parentElement ?? choice, 'width');
   let grainChanged = false;
-  let current = null, rendered = null, busy = true, selected = typeof restoreView?.selected === 'string' ? restoreView.selected : null,
-    returning = restoreView, order = [];
+  let current = null, rendered = null, busy = true, selected = null, order = [];
   const element = (tag, text) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -49,7 +44,7 @@ export function mountTimeline(root, { metadata, actions, restoreView = null }) {
       .filter(([count]) => count > 0).map(([count, name]) => `${display.count(count)} ${name}`);
     return `${label} · ${display.count(item.created_count)} created: ${counts.join(', ')}`;
   }
-  values.open = restoreView?.tableOpen === true;
+  values.open = false;
   function clear() {
     rows.clear();
     order = [];
@@ -285,24 +280,7 @@ export function mountTimeline(root, { metadata, actions, restoreView = null }) {
       }
       scroll.scrollLeft = position.left;
       scroll.scrollTop = position.top;
-      if (returning && response && !busy) {
-        if (document.activeElement === initialFocus) (returning.focus === 'plot' ? rows.get(selected)?.group
-          : controls[returning.focus])?.focus({ preventScroll: true });
-        if (scroll.scrollLeft === initialPosition.left && scroll.scrollTop === initialPosition.top) {
-          scroll.scrollLeft = returning.left;
-          scroll.scrollTop = returning.top;
-        }
-        returning = null;
-      }
     },
-    checkpoint: () => ({
-      selected,
-      tableOpen: values.open,
-      left: scroll.scrollLeft,
-      top: scroll.scrollTop,
-      focus: svg.contains(document.activeElement) ? 'plot' : Object.keys(controls).find((key) =>
-        controls[key] === document.activeElement) ?? null
-    }),
     dispose() {
       reserveSpace(false);
       reserveTableSpace(false);
@@ -314,7 +292,7 @@ export function mountTimeline(root, { metadata, actions, restoreView = null }) {
       panel.hidden = true;
       values.open = false;
       scope.textContent = status.textContent = scope.title = status.title = '';
-      current = rendered = returning = selected = null;
+      current = rendered = selected = null;
     }
   };
 }

@@ -11,7 +11,7 @@ const metadata = historyMetadata();
 const settle = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
 const scoped = '?match=exact&folder=Folder&project=Project&package=Main.dtsx';
 
-test('B3 standalone History reveals new pages and Rows while Refresh, sorting and restore keep their position', async t => {
+test('B3 standalone History reveals new pages and Rows while Refresh, sorting and initial load keep position', async t => {
   const dom = screen(t, scoped, { respond: params => jsonResponse(historyPage([historyRow('5')], {
     direction: params.direction, limit: Number(params.limit), has_more: true, next_cursor: 'page-two',
   })) });
@@ -43,14 +43,14 @@ test('B3 standalone History reveals new pages and Rows while Refresh, sorting an
   dom.click('history-refresh'); await settle();
   dom.click('history-header-execution_id'); await settle();
   assert.equal(scrolls.length, 3);
-  const saved = dom.mounted.checkpoint();
   dom.mounted.dispose();
-  const restored = screen(t, scoped, { saved });
-  restored.window.scrollY = 280;
-  restored.get('history-table').querySelector('thead').getBoundingClientRect = () => ({ top: -100, bottom: -70 });
-  restored.window.scrollTo = () => assert.fail('retained History must not reveal a page');
+  const fresh = screen(t, scoped);
+  fresh.window.scrollY = 280;
+  fresh.get('history-table').querySelector('thead').getBoundingClientRect = () => ({ top: -100, bottom: -70 });
+  fresh.window.scrollTo = () => assert.fail('initial History load must keep the window position');
   await settle();
-  assert.equal(restored.window.scrollY, 280);
+  assert.equal(fresh.history().length, 1);
+  assert.equal(fresh.window.scrollY, 280);
 });
 
 test('standalone History keeps the update clock visible during a pending refresh', async t => {
@@ -68,7 +68,7 @@ test('standalone History keeps the update clock visible during a pending refresh
 });
 
 // The standalone History page on the detail double: wiring evidence only, no browser, focus or layout claims.
-function screen(t, search, { saved = null, respond = null, hidden = false, state = null } = {}) {
+function screen(t, search, { respond = null, hidden = false, state = null } = {}) {
   const dom = detailDOM(), extra = new Map(), calls = [], held = [];
   suggestionNodes(Node, dom.document, extra);
   const node = (key, tag = 'div') => { const value = new Node(dom.document, tag); extra.set(`[data-${key}]`, value); return value; };
@@ -103,7 +103,7 @@ function screen(t, search, { saved = null, respond = null, hidden = false, state
     return respond?.(params, calls.filter(call => call.includes('/history')).length)
       ?? jsonResponse(historyPage([historyRow('5')], { direction: params.direction, limit: Number(params.limit) }));
   });
-  const mounted = mountHistoryScreen(dom.root, saved);
+  const mounted = mountHistoryScreen(dom.root);
   t.after(mounted.dispose);
   const get = key => extra.get(`[data-${key}]`) ?? dom.get(key);
   const history = () => calls.filter(call => call.includes('/history')).map(call => Object.fromEntries(new URL(call, 'https://example.test').searchParams));
@@ -116,7 +116,7 @@ const paged = params => jsonResponse(historyPage([historyRow('5')], { direction:
 test('settings enable the scope form; a loaded scope shows its title, identity, status and refresh state', async t => {
   const dom = screen(t, scoped);
   for (const key of ['history-scope', 'history-refresh', 'history-poll-toggle']) assert.equal(dom.get(key).disabled, true, key);
-  assert.equal(dom.mounted.checkpoint(), null);
+  assert.equal(dom.history().length, 0);
   await settle();
   for (const key of ['history-scope', 'history-refresh', 'history-poll-toggle']) assert.equal(dom.get(key).disabled, false, key);
   assert.equal(dom.history().length, 1);
@@ -234,10 +234,10 @@ test('while a read is in flight the page is marked busy and Refresh says so', as
   assert.equal(dom.get('history-table').getAttribute('aria-busy'), 'false');
 });
 
-test('the pause button and tab visibility reach the loader, and the pause is what the checkpoint saves', async t => {
+test('the pause button and tab visibility reach the History loader', async t => {
   const dom = screen(t, scoped);
   await settle();
-  assert.equal(dom.mounted.checkpoint().paused, false);
+  assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
   dom.document.visibilityState = 'hidden'; dom.document.dispatchEvent(new Event('visibilitychange')); await settle();
   assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused (tab hidden)');
   dom.document.visibilityState = 'visible'; dom.document.dispatchEvent(new Event('visibilitychange')); await settle();
@@ -246,7 +246,7 @@ test('the pause button and tab visibility reach the loader, and the pause is wha
   dom.click('history-poll-toggle'); await settle();
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused');
-  assert.equal(dom.mounted.checkpoint().paused, true);
+  assert.deepEqual(dom.window.history.state, { autoRefreshPaused: true });
 });
 
 test('standalone History records pause and resume on the current entry and copies it into new scope entries', async t => {
@@ -271,7 +271,7 @@ test('standalone History records pause and resume on the current entry and copie
   assert.equal(location.searchParams.get('package'), 'Other.dtsx');
   assert.deepEqual(history.pushes, [location.pathname + location.search]);
   assert.deepEqual(history.state, { autoRefreshPaused: true });
-  assert.equal(dom.mounted.checkpoint().paused, true);
+  assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   const beforeResume = location.href;
   dom.click('history-poll-toggle');
   assert.deepEqual(history.state, { autoRefreshPaused: false });
@@ -287,10 +287,10 @@ test('fresh standalone History reads only a boolean pause from its entry', async
     await settle();
     const paused = state?.autoRefreshPaused === true;
     assert.equal(dom.history().length, 1);
-    assert.equal(dom.mounted.checkpoint().paused, paused);
     assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), paused ? 'Resume auto refresh' : 'Pause auto refresh');
     assert.deepEqual(dom.window.history.state, state);
     assert.deepEqual(dom.window.history.replacements, []);
+    assert.equal(dom.get('history-status-options').matches(':popover-open'), false, 'Custom starts closed');
     dom.mounted.dispose();
   }
 });
@@ -299,39 +299,6 @@ test('a page opened in a hidden tab starts with refresh held', async t => {
   const dom = screen(t, scoped, { hidden: true });
   await settle();
   assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused (tab hidden)');
-});
-
-test('a saved checkpoint restores the pause and the view, and disposal leaves nothing to save', async t => {
-  const first = screen(t, scoped);
-  await settle();
-  const saved = first.mounted.checkpoint();
-  assert.deepEqual(Object.keys(saved), ['paused', 'view']);
-  assert.equal(saved.view.statusOptionsOpen, false);
-  assert.equal(saved.view.chart.open, true);
-  first.mounted.dispose();
-  assert.equal(first.mounted.checkpoint(), null);
-  const second = screen(t, scoped, { state: { autoRefreshPaused: false },
-    saved: { paused: true, view: { ...saved.view, statusOptionsOpen: true, chart: { ...saved.view.chart, open: false } } } });
-  await settle();
-  assert.equal(second.get('history-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
-  assert.equal(second.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused');
-  const again = second.mounted.checkpoint();
-  assert.equal(again.paused, true);
-  assert.equal(again.view.statusOptionsOpen, true);
-  assert.equal(again.view.chart.open, false);
-  assert.equal(!second.get('history-status-options').matches(':popover-open'), false);
-  second.inputs.package.value = 'Other.dtsx';
-  second.form.dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle();
-  assert.deepEqual(second.window.history.state, { autoRefreshPaused: true }, 'new entries use the live pause');
-  const resumed = screen(t, scoped, { saved, state: { autoRefreshPaused: true } });
-  await settle();
-  assert.equal(resumed.mounted.checkpoint().paused, false);
-  // Without a saved checkpoint the same page starts running, with the options closed.
-  const fresh = screen(t, scoped);
-  await settle();
-  assert.equal(fresh.get('history-poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
-  assert.equal(!fresh.get('history-status-options').matches(':popover-open'), true);
 });
 
 test('disposal removes every listener the screen added and stops the view and the loader', async t => {

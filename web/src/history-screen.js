@@ -14,9 +14,8 @@ const modeNotes = {
   like: 'LIKE patterns: * or % matches any text, _ matches one character, [abc] matches a set. All creation dates.',
 };
 
-export function mountHistoryScreen(root, saved = null) {
+export function mountHistoryScreen(root) {
   const window = root.ownerDocument.defaultView, document = root.ownerDocument;
-  let checkpoint = () => null;
   const dispose = mountBootstrap(root, { ready(metadata, api, config) {
     const display = createDisplay({ timeZone: metadata.display_timezone });
     const form = root.querySelector('[data-history-scope-form]'), fields = root.querySelector('[data-history-scope]');
@@ -26,7 +25,7 @@ export function mountHistoryScreen(root, saved = null) {
     const loadButton = root.querySelector('[data-history-load]');
     const navigation = { appBase: config.app_base, origin: window.location.origin, metadata,
       selection: defaultSelection(metadata), historySelection: null };
-    let selection = parseHistorySelection('', metadata), paused = saved ? saved.paused === true : readRefreshPause(window);
+    let selection = parseHistorySelection('', metadata), paused = readRefreshPause(window);
     const controls = Object.fromEntries(['match', 'folder', 'project', 'package'].map(key => [key, form.elements.namedItem(key)]));
     const show = () => { for (const [key, input] of Object.entries(controls)) input.value = selection[key]; };
     let loaded = false, persistent = '', shown = null;
@@ -76,7 +75,7 @@ export function mountHistoryScreen(root, saved = null) {
         void owner.select(selection);
       } catch { notice.textContent = 'Enter valid history names or patterns and choose a supported row limit.'; }
     };
-    const view = mountHistory(root, { metadata, executionId: null, navigation, showIdentity: true, restoreView: saved?.view,
+    const view = mountHistory(root, { metadata, executionId: null, navigation, showIdentity: true,
       notLoaded: idleText, rememberChart: true,
       // Until a scope is loaded nothing may read: sorting, row limits and status choices wait for Load history.
       actions: { toggle() {}, order: changes => { if (loaded) select({ ...selection, ...changes }, true, true); },
@@ -146,10 +145,9 @@ export function mountHistoryScreen(root, saved = null) {
     form.addEventListener('submit', submit); refresh.addEventListener('click', update); toggle.addEventListener('click', pause);
     form.addEventListener('input', describeDraft); controls.match.addEventListener('change', modeChanged);
     window.addEventListener('popstate', pop); document.addEventListener('visibilitychange', visibility);
-    checkpoint = () => ({ paused, view: view.checkpoint() });
     pop();
     return () => {
-      owner.dispose(); view.dispose(); checkpoint = () => null;
+      owner.dispose(); view.dispose();
       for (const suggestion of suggestions) suggestion.dispose();
       for (const remove of removers) remove();
       form.removeEventListener('submit', submit); refresh.removeEventListener('click', update);
@@ -158,5 +156,5 @@ export function mountHistoryScreen(root, saved = null) {
       document.removeEventListener('visibilitychange', visibility);
     };
   } });
-  return { dispose, checkpoint: () => checkpoint() };
+  return { dispose };
 }

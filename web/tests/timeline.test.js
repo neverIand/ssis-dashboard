@@ -93,10 +93,25 @@ test('a list refresh that failed while the timeline was hidden: reopening keeps 
   assert.equal(run.state.timeline.stale,false);assert.equal(run.state.pageStale,false);
 });
 
-test('opening during list work queues timeline; closing before summary completes skips it',async t=>{
-  const list=deferred(),summary=deferred();const run=setup(t,resource=>resource==='executions'?list.promise:summary.promise,{restoreTimeline:{open:true,bucket:'hour'}});
-  const loading=run.owner.apply(selection());list.resolve(overviewPage());await flush();assert.equal(run.state.phase,'loading-summary');await run.owner.toggleTimeline();
-  summary.resolve(timelineSummary());await loading;assert.equal(run.calls.length,2);assert.equal(run.state.timeline.open,false);
+test('opening during list work queues timeline and closing before summary completes skips it', async t => {
+  const list = deferred(), summary = deferred();
+  let delayed = false;
+  const run = setup(t, async (resource, options) => {
+    if (!delayed) return response(resource, options);
+    return resource === 'executions' ? list.promise : summary.promise;
+  });
+  await run.owner.apply(selection());
+  delayed = true;
+  const start = run.calls.length, loading = run.owner.refresh();
+  assert.equal(run.state.phase, 'loading-list');
+  await run.owner.toggleTimeline();
+  assert.equal(run.state.timeline.open, true);
+  list.resolve(overviewPage()); await flush();
+  assert.equal(run.state.phase, 'loading-summary');
+  await run.owner.toggleTimeline();
+  summary.resolve(timelineSummary()); await loading;
+  assert.deepEqual(run.calls.slice(start).map(call => call.resource), ['executions', 'metrics/summary']);
+  assert.equal(run.state.timeline.open, false);
 });
 
 test('closing an active timeline aborts only that read and rejects its late denial',async t=>{
@@ -123,15 +138,33 @@ test('timeline transient errors retain a labeled same-cohort observation; invali
   }
 });
 
-test('summary failure remains independent and its retry refreshes open timeline without another list',async t=>{
-  let fail=true;const run=setup(t,async(resource,options)=>{if(fail&&resource==='metrics/summary')throw new ApiError('http',{status:503});return response(resource,options);},{restoreTimeline:{open:true}});
-  await run.owner.apply(selection());assert.equal(run.state.phase,'summary-error');assert.ok(run.state.timeline.page);assert.equal(run.calls.length,3);
-  fail=false;await run.owner.retrySummary();assert.equal(run.calls.length,5);assert.equal(run.calls.at(-2).resource,'metrics/summary');assert.equal(run.state.phase,'ready');
+test('summary failure remains independent and its retry refreshes open timeline without another list', async t => {
+  const summary = deferred();
+  let fail = true;
+  const run = setup(t, async (resource, options) => fail && resource === 'metrics/summary'
+    ? summary.promise : response(resource, options));
+  const loading = run.owner.apply(selection()); await flush();
+  await run.owner.toggleTimeline();
+  summary.reject(new ApiError('http', { status: 503 })); await loading;
+  assert.equal(run.state.phase, 'summary-error');
+  assert.ok(run.state.timeline.page);
+  assert.equal(run.calls.length, 3);
+  fail = false;
+  await run.owner.retrySummary();
+  assert.deepEqual(run.calls.slice(3).map(call => call.resource), ['metrics/summary', 'metrics/timeline']);
+  assert.equal(run.state.phase, 'ready');
 });
 
 test('A-to-B-to-A selection and disposal suppress old timeline successes and failures',async t=>{
-  const pending=[];const run=setup(t,(resource,options)=>{if(resource!=='metrics/timeline')return Promise.resolve(response(resource,options));const wait=deferred();pending.push(wait);return wait.promise;},{restoreTimeline:{open:true}});
-  const a=run.owner.apply(selection());await flush();const b=run.owner.apply(selection({folder:'B'}));await flush();const again=run.owner.apply(selection());await flush();
+  const pending = [];
+  const run = setup(t, async (resource, options) => {
+    if (resource !== 'metrics/timeline') return response(resource, options);
+    const wait = deferred(); pending.push(wait); return wait.promise;
+  });
+  await run.owner.apply(selection());
+  const a = run.owner.toggleTimeline(); await flush();
+  const b = run.owner.apply(selection({folder:'B'})); await flush();
+  const again = run.owner.apply(selection()); await flush();
   pending[0].reject(new ApiError('http',{status:403}));pending[1].resolve(timelinePage());pending[2].resolve(timelinePage());await Promise.all([a,b,again]);assert.ok(run.state.timeline.page);assert.equal(run.state.selection.folder,null);
   const refreshing=run.owner.refresh();await flush();run.owner.dispose();pending[3].resolve(timelinePage());await refreshing;assert.equal(run.state.timeline.page,null);
 });
@@ -149,7 +182,18 @@ test('one completion-based timer coalesces refresh and visible return behind tim
 test('a window longer than the hour-bucket cap disables Hour and reads Day instead of a certain 400',async t=>{
   // The fixture window is 18 hours plus a fraction, so 18 hour buckets cannot hold it and 19 can.
   const capped=max=>({...metadata,limits:{...metadata.limits,max_timeline_buckets:max}});
-  const run=setup(t,undefined,{metadata:capped(18),restoreTimeline:{open:true,bucket:'hour'}});await run.owner.apply(selection());
+  const run = setup(t, async (resource, { params }) => {
+    const bounds = { from: params.from ?? timelineFrom, to: params.to ?? timelineTo };
+    if (resource === 'executions') return overviewPage(bounds);
+    if (resource === 'metrics/summary') return timelineSummary(bounds);
+    const data = params.bucket === 'hour' ? [timelineBucket(bounds.from, bounds.to)] : undefined;
+    return timelinePage(data, { ...bounds, bucket: params.bucket });
+  }, { metadata: capped(18) });
+  await run.owner.apply(selection({ from: '2026-10-17T00:00:00.0000000Z', to: '2026-10-17T01:00:00.0000000Z' }));
+  await run.owner.toggleTimeline();
+  await run.owner.setTimelineBucket('hour');
+  assert.equal(run.state.timeline.page?.meta.bucket, 'hour');
+  await run.owner.apply(selection());
   assert.equal(run.calls.at(-1).params.bucket,'day');assert.equal(run.state.timeline.bucket,'day');
   const reads=run.calls.length;await run.owner.setTimelineBucket('hour');assert.equal(run.calls.length,reads);assert.equal(run.state.timeline.bucket,'day');
   const roomy=setup(t,undefined,{metadata:capped(19)});await roomy.owner.apply(selection());await roomy.owner.toggleTimeline();
@@ -201,11 +245,18 @@ test('zero buckets have a chart, keyboard selector and complete data table witho
   assert.equal(dom.get('timeline-toggle').getAttribute('aria-expanded'),'false');assert.equal(dom.get('timeline-toggle').getAttribute('aria-pressed'),null);assert.equal(dom.calls.length,reads);
 });
 
-test('stacked chart, selected repeated hour, table/focus/scroll survive refresh and value-free checkpoint restoration',async t=>{
+test('a repeated-hour timeline selection, open data table, focus and scroll survive refresh', async t => {
   const bounds={from:'2026-10-25T00:00:00.0000000Z',to:'2026-10-25T02:00:00.0000000Z'};
   const rows=[timelineBucket(bounds.from,'2026-10-25T01:00:00.0000000Z'),timelineBucket('2026-10-25T01:00:00.0000000Z',bounds.to)];
-  const get=async(resource,options)=>resource==='executions'?overviewPage(bounds):resource==='metrics/summary'?timelineSummary(bounds):timelinePage(rows,{...bounds,bucket:options.params.bucket});
+  const get = async (resource, { params }) => {
+    if (resource === 'executions') return overviewPage(bounds);
+    if (resource === 'metrics/summary') return timelineSummary(bounds);
+    const day = timelineBucket('2026-10-24T23:00:00.0000000Z', '2026-10-26T00:00:00.0000000Z');
+    return timelinePage(params.bucket === 'hour' ? rows : [day], { ...bounds, bucket: params.bucket });
+  };
   const dom=screen(t,get);await dom.view.apply(selection());click(dom,'timeline-toggle');await flush();
+  const grain = dom.get('timeline-bucket');
+  grain.value = 'hour'; grain.dispatchEvent(new Event('change')); await flush();
   const first=dom.get('timeline-choice').children[0],second=dom.get('timeline-choice').children[1];assert.notEqual(first.textContent,second.textContent);
   assert.equal(first.textContent,'2026-10-25 01:00:00 (UTC+01:00) → 2026-10-25 01:00:00 (UTC+00:00)');
   assert.equal(second.textContent,'2026-10-25 01:00:00 (UTC+00:00) → 2026-10-25 02:00:00');
@@ -213,28 +264,50 @@ test('stacked chart, selected repeated hour, table/focus/scroll survive refresh 
   assert.equal(dom.timelineBody.children[0].children[1].firstChild.textContent,'2026-10-25 01:00:00 (UTC+00:00)');
   // The offsets already tell the repeated hours apart; no raw-ISO hover text repeats them.
   assert.equal(first.title ?? '','');assert.equal(second.title ?? '','');
-  dom.get('timeline-choice').value=rows[1].start;dom.get('timeline-choice').dispatchEvent(new Event('change'));
-  dom.get('timeline-values').open=true;dom.get('timeline-scroll').scrollLeft=120;
-  const option=dom.get('timeline-choice').children[1];const refreshing=dom.view.refresh();dom.get('timeline-choice').focus();await refreshing;
-  assert.equal(dom.get('timeline-choice').children[1],option);assert.equal(dom.get('timeline-choice').value,rows[1].start);assert.equal(dom.document.activeElement,dom.get('timeline-choice'));assert.equal(dom.get('timeline-scroll').scrollLeft,120);
-  const saved=dom.view.checkpoint();assert.doesNotMatch(JSON.stringify(saved.view.timeline),/"(?:data|meta|created_count|failed_count)":/);dom.view.dispose();
-  const restored=screen(t,get,{restoreView:saved.view,retainedPaths:saved.paths});await restored.view.apply(selection(),{restore:true});assert.equal(restored.get('timeline-choice').value,rows[1].start);assert.equal(restored.get('timeline-values').open,true);
+  const choice = dom.get('timeline-choice');
+  choice.value = rows[0].start; choice.dispatchEvent(new Event('change'));
+  dom.get('timeline-values').open = true;
+  dom.get('timeline-scroll').scrollLeft = 120;
+  const refreshing = dom.view.refresh();
+  choice.focus();
+  await refreshing;
+  assert.equal(choice.children[0], first);
+  assert.equal(choice.value, rows[0].start);
+  assert.equal(dom.get('timeline-values').open, true);
+  assert.equal(dom.document.activeElement, choice);
+  assert.equal(dom.get('timeline-scroll').scrollLeft, 120);
 });
 
 test('timeline renders the full advertised 1000-bucket maximum without truncating its data alternative',async t=>{
   const from='2026-01-01T00:00:00.0000000Z',stamp=hours=>new Date(Date.UTC(2026,0,1,hours)).toISOString().replace('.000Z','.0000000Z');const to=stamp(1000);
   const rows=Array.from({length:1000},(_,i)=>timelineBucket(stamp(i),stamp(i+1)));
   const settings=timelineMetadata();settings.limits.max_range_hours=1200;
-  const get=async(resource,options)=>resource==='executions'?overviewPage({from,to}):resource==='metrics/summary'?timelineSummary({from,to}):timelinePage(rows,{from,to,bucket:options.params.bucket});
-  const dom=screen(t,get,{metadata:settings,restoreView:{timeline:{open:true,bucket:'hour'}}});await dom.view.apply(selection());
+  const days = Array.from({ length: Math.ceil(rows.length / 24) }, (_, i) => timelineBucket(stamp(i * 24), stamp((i + 1) * 24)));
+  const get = async (resource, { params }) => {
+    if (resource === 'executions') return overviewPage({ from, to });
+    if (resource === 'metrics/summary') return timelineSummary({ from, to });
+    return timelinePage(params.bucket === 'hour' ? rows : days, { from, to, bucket: params.bucket });
+  };
+  const dom = screen(t, get, { metadata: settings });
+  await dom.view.apply(selection());
+  click(dom, 'timeline-toggle'); await flush();
+  const grain = dom.get('timeline-bucket');
+  grain.value = 'hour'; grain.dispatchEvent(new Event('change')); await flush();
   assert.equal(dom.get('timeline-chart').children.length,1000);assert.equal(dom.timelineBody.children.length,1000);assert.equal(dom.get('timeline-choice').children.length,1000);
   assert.throws(()=>readTimeline(timelinePage([...rows,rows[0]],{from,to}),selection(),overviewPage({from,to}),'day',settings,display));
 });
 
-test('closing timeline cannot restart polling blocked by a malformed summary',async t=>{
+test('closing timeline cannot restart polling blocked by a malformed summary', async t => {
   t.mock.timers.enable({apis:['setTimeout','Date'],now:0});
-  const run=setup(t,async(resource,options)=>{if(resource==='metrics/summary')throw new ApiError('invalid_response');return response(resource,options);},{autoRefresh:true,restoreTimeline:{open:true}});
-  await run.owner.apply(selection());assert.equal(run.state.poll.mode,'blocked');await run.owner.toggleTimeline();const count=run.calls.length;
+  const summary = deferred();
+  const run = setup(t, async (resource, options) => resource === 'metrics/summary'
+    ? summary.promise : response(resource, options), { autoRefresh: true });
+  const loading = run.owner.apply(selection()); await flush();
+  await run.owner.toggleTimeline();
+  summary.reject(new ApiError('invalid_response')); await loading;
+  assert.equal(run.state.poll.mode, 'blocked');
+  await run.owner.toggleTimeline();
+  const count = run.calls.length;
   t.mock.timers.tick(300000);await flush();assert.equal(run.calls.length,count);assert.equal(run.state.poll.mode,'blocked');
 });
 
@@ -378,7 +451,7 @@ test('timeline click and keyboard select complete bucket values locally and keep
   interaction(plot,'keydown',last,' ');assert.equal(dom.calls.length,count);
   await dom.view.refresh();assert.equal(plot.children[1],last);assert.equal(dom.document.activeElement,last);
   assert.equal(dom.calls.length,count+3,'One serial list-summary-timeline refresh remains');
-  assert.equal(dom.view.checkpoint().view.timeline.focus,'plot');
+  assert.equal(last.getAttribute('aria-selected'),'true');
 });
 
 test('all-zero timeline selects the latest loaded bucket with one zero tick and no invented outcome',async t=>{

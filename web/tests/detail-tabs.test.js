@@ -20,7 +20,7 @@ const reply = (resource, params = {}) => resource.endsWith('/events') ? eventPag
   : resource.endsWith('/children') ? childPage(undefined, params)
     : resource.endsWith('/executables') ? executablePage(undefined, params)
       : resource === 'history' ? historyPage(undefined, params) : detailResponse('17');
-function mounted(t, { metadata = settings(), hash = '', restoreView, prepare = () => {},
+function mounted(t, { metadata = settings(), hash = '', prepare = () => {},
   get = async (resource, { params }) => reply(resource, params) } = {}) {
   const dom = detailDOM(), calls = [], reveals = [];
   dom.window.location.hash = hash;
@@ -28,7 +28,7 @@ function mounted(t, { metadata = settings(), hash = '', restoreView, prepare = (
     reveals.push({ tab, options }); dom.window.scrollTo(0, 850);
   };
   prepare(dom);
-  const screen = mountDetail(dom.root, { metadata, executionId: '17', appBase: '/ops/app/', restoreView,
+  const screen = mountDetail(dom.root, { metadata, executionId: '17', appBase: '/ops/app/',
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } } });
   t.after(screen.dispose);
   return { ...dom, screen, calls, reveals };
@@ -103,10 +103,9 @@ test('failed detail opens Events/Errors with one section request and explicit fr
   }
 });
 
-test('disabled tabs remain visible with hints, never request data and cannot restore disabled pages', async t => {
+test('disabled tabs remain visible with hints and never request data, even with an arrival fragment', async t => {
   const metadata = settings(); metadata.capabilities.events = metadata.capabilities.values = false;
-  const dom = mounted(t, { metadata, hash: '#events/errors', restoreView: { executionId: '17',
-    activeTab: { tab: 'events', kind: 'errors' }, events: { open: true, query: { kind: 'errors' } } } });
+  const dom = mounted(t, { metadata, hash: '#events/errors' });
   await flush();
   for (const key of ['events', 'parameters', 'overrides']) {
     assert.equal(dom.get(`${key}-toggle`).disabled, true);
@@ -238,12 +237,7 @@ test('count navigation reveals even an unchanged category and preserves modified
   assert.equal(dom.reveals.length, reveals + 1, 'Completion must not take the view back');
 });
 
-test('retained view restoration overrides arrival reveal and disposed navigation cannot reveal later', async t => {
-  const dom = mounted(t, { hash: '#events/errors', restoreView: { executionId: '17',
-    position: { x: 0, y: 240 }, activeTab: { tab: 'events', kind: 'errors' }, focus: 'refresh' } });
-  await flush();
-  assert.equal(dom.window.scrollY, 240); assert.equal(dom.reveals.length, 0);
-  assert.equal(dom.document.activeElement, dom.get('detail-refresh'));
+test('disposing detail during startup cancels the pending arrival reveal and hash navigation', async t => {
   const base = deferred();
   const disposed = mounted(t, { hash: '#children', get: async () => base.promise });
   disposed.screen.dispose(); base.resolve(detailResponse('17')); await flush();
@@ -310,21 +304,21 @@ test('selection during delayed base refresh replaces its pending section without
     'executions/17','executions/17/children']);
 });
 
-test('retained active tab refetches base and that tab only, retaining search draft in memory', async t => {
+test('a fresh detail reads only the fragment tab and uses the pause from the history entry', async t => {
   const get = async (resource, { params }) => resource === 'executions/17' ? runningDetailResponse('17') : reply(resource, params);
   const first = mounted(t, { hash: '#events/errors', get }); await flush();
   first.get('events-q').value = 'private draft'; first.get('detail-poll-toggle').dispatchEvent(new Event('click'));
-  const saved = first.screen.checkpoint(); first.screen.dispose();
-  assert.deepEqual(saved.activeTab, { tab: 'events', kind: 'errors' });
-  assert.doesNotMatch(JSON.stringify(saved), /literal|source_name|Main\.dtsx/);
-  const next = mounted(t, { restoreView: saved, get }); await flush();
+  const { hash } = first.window.location, { state } = first.window.history;
+  first.screen.dispose();
+  const next = mounted(t, { hash, get, prepare: dom => { dom.window.history.state = state; } }); await flush();
   assert.deepEqual(next.calls.map(call => call.resource), ['executions/17','executions/17/events']);
-  assert.equal(next.get('events-kind').value, 'errors'); assert.equal(next.get('events-q').value, 'private draft');
+  assert.equal(next.get('events-kind').value, 'errors'); assert.equal(next.get('events-q').value, '');
+  assert.equal(next.calls[1].params.cursor, undefined);
   assert.equal(next.window.location.hash, '#events/errors');
   assert.equal(next.get('detail-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
 });
 
-test('tab switches and retained return preserve the active event cursor, applied query and separate draft', async t => {
+test('tab switches preserve the active event cursor, applied query and separate draft', async t => {
   const get = async (resource, { params }) => resource.endsWith('/events')
     ? eventPage([eventRow(params.cursor ? '2' : '1')], { ...params,
       has_more: !params.cursor, next_cursor: params.cursor ? null : 'event-next' }) : reply(resource, params);
@@ -338,12 +332,7 @@ test('tab switches and retained return preserve the active event cursor, applied
   assert.equal(first.calls.at(-1).params.cursor, 'event-next');
   assert.equal(first.calls.at(-1).params.q, 'applied secret');
   assert.equal(first.get('events-q').value, 'unapplied draft');
-  const saved = first.screen.checkpoint(); first.screen.dispose();
-  const next = mounted(t, { restoreView: saved, get }); await flush();
-  assert.equal(next.calls.length, 2);
-  assert.equal(next.calls[1].params.cursor, 'event-next'); assert.equal(next.calls[1].params.q, 'applied secret');
-  assert.equal(next.get('events-q').value, 'unapplied draft');
-  assert.doesNotMatch(JSON.stringify(next.window.history), /applied|secret|event-next/);
+  assert.doesNotMatch(JSON.stringify(first.window.history), /applied|secret|event-next/);
 });
 
 test('breadcrumb renders literal authorized identity, scoped links and clears it on execution denial', async t => {

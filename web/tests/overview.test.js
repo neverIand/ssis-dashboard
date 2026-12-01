@@ -431,11 +431,13 @@ test('access denial discards retained paging contexts and removes continuation c
 test('first-page refresh retains data while pending and resolves a new default window and fence', async () => {
   const pending = deferred(), calls = [];
   const nextFrom = '2026-10-17T00:01:00.0000002Z', nextTo = '2026-10-17T18:01:00.1234568Z';
+  const renewed = { from: nextFrom, to: nextTo, as_of: nextTo, upper_id: '9223372036854775806' };
   let lists = 0;
   const { owner, states } = setup(async (resource, { params }) => {
     calls.push({ resource, params });
     if (resource === 'executions') {
       if (++lists === 2) return pending.promise;
+      if (params.cursor) return page(undefined, renewed);
       return page(undefined, { has_more: true, next_cursor: 'old-fence' });
     }
     return summary({}, { from: params.from, to: params.to });
@@ -449,14 +451,15 @@ test('first-page refresh retains data while pending and resolves a new default w
   assert.equal(states.at(-1).busy, true);
   assert.equal(calls.at(-1).params.from, null);
   assert.equal(calls.at(-1).params.to, null);
-  pending.resolve(page(undefined, { from: nextFrom, to: nextTo, as_of: nextTo,
-    upper_id: '9223372036854775806', has_more: true, next_cursor: 'new-fence' }));
+  pending.resolve(page(undefined, { ...renewed, has_more: true, next_cursor: 'new-fence' }));
   await refresh;
   assert.equal(states.at(-1).pageStale, false);
   assert.equal(states.at(-1).summaryStale, false);
   assert.equal(states.at(-1).page.meta.from, nextFrom);
   assert.deepEqual(calls.at(-1).params, { folder: null, project: null, package: null, from: nextFrom, to: nextTo });
-  assert.equal(owner.checkpoint()[0][1].entries[1], 'new-fence');
+  await owner.next();
+  assert.equal(calls.at(-2).params.cursor, 'new-fence');
+  assert.equal(states.at(-1).pageNumber, 2);
   owner.dispose();
 });
 
@@ -496,7 +499,9 @@ test('deeper refresh replays the same exact entry and coalesces refresh and pagi
   await refresh;
   assert.equal(states.at(-1).pageNumber, 2);
   assert.equal(states.at(-1).page.data[0].warning_count, 8);
-  assert.equal(owner.checkpoint()[0][1].entries[2], 'updated-entry-three');
+  await owner.next();
+  assert.equal(calls.at(-2).params.cursor, 'updated-entry-three');
+  assert.equal(states.at(-1).pageNumber, 3);
   owner.dispose();
 });
 
@@ -655,25 +660,6 @@ test('refresh can return an empty deeper page without jumping to another page', 
   assert.equal(states.at(-1).hasPrevious, true);
   assert.equal(states.at(-1).hasNext, false);
   owner.dispose();
-});
-
-test('in-memory checkpoints contain only paths and survive disposal for a browser-cache return', async () => {
-  const calls = [], get = async (resource, { params }) => {
-    calls.push({ resource, params });
-    return resource === 'executions' ? page(undefined, { has_more: true, next_cursor: 'entry' }) : summary();
-  };
-  const first = setup(get);
-  await first.owner.apply(selection());
-  await first.owner.next();
-  const retainedPaths = first.owner.checkpoint();
-  assert.doesNotMatch(JSON.stringify(retainedPaths), /package_name|duration_seconds|by_status|Probe/);
-  first.owner.dispose();
-  const states = [];
-  const restored = createOverview({ api: { get }, metadata: settings, retainedPaths, publish: state => states.push(state) });
-  await restored.apply(selection(), { restore: true });
-  assert.equal(states.at(-1).pageNumber, 2);
-  assert.equal(calls.at(-2).params.cursor, 'entry');
-  restored.dispose();
 });
 
 test('disposal aborts a pending refresh, clears stale state and ignores late completion', async () => {

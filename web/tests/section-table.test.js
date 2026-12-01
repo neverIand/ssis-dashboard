@@ -10,14 +10,12 @@ import { executablePage } from './executable-fixture.js';
 import { childPage } from './child-fixture.js';
 import { timelineMetadata } from './timeline-fixture.js';
 
-function mount(t, { restoreView = null, ...options } = {}) {
+function mount(t, options = {}) {
   const dom = detailDOM(), calls = [];
   const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order']
     .map(key => [key, value => calls.push([key, value])]));
-  const owner = mountSectionTable(dom.root, { metadata: eventMetadata(), actions, restoreView }, {
-    resource: 'events', columns: 3, identity: 'id',
-    disclosures: [{ saved: 'messages', field: 'details', focus: 'rowFocus', summary: 'summary', visible: true }],
-    focusFallback: ['rowFocus'], ...options,
+  const owner = mountSectionTable(dom.root, { metadata: eventMetadata(), actions }, {
+    resource: 'events', columns: 3, identity: 'id', ...options,
   });
   const view = owner.mount({
     loading: 'Loading rows…', notLoaded: 'No rows loaded.', previousPage: 'Previous row page shown.',
@@ -138,50 +136,21 @@ test('shared controls keep Retry during busy recovery and return its focus when 
   assert.equal(run.get('events-next').getAttribute('aria-disabled'), 'false');
 });
 
-test('shared restoration waits for a settled page and checkpoints only view anchors', t => {
-  const run = mount(t, { restoreView: { messages: ['1', '2'], rowFocus: '1', left: 81, top: 24 } });
-  const loaded = state([{ id: '1', text: 'private payload' }, { id: '2', hidden: true }]);
-  run.view.render(loaded, true, true);
-  assert.equal(run.rows.get('1').details.open, undefined);
-  run.view.render(loaded, false, true);
-  assert.equal(run.rows.get('1').details.open, true);
-  assert.equal(run.rows.get('2').details.open, undefined);
-  assert.equal(run.document.activeElement, run.rows.get('1').summary);
-  assert.deepEqual(run.view.checkpoint(), { left: 81, top: 24, messages: ['1'], rowFocus: '1', focus: null });
-  assert.doesNotMatch(JSON.stringify(run.view.checkpoint()), /private payload/);
-  run.rows.get('1').details.open = false;
-  run.view.render(loaded, false, true);
-  assert.equal(run.rows.get('1').details.open, false);
-});
-
-test('shared restoration respects focus and scrolling moved while loading', t => {
-  const run = mount(t, { restoreView: { messages: ['1'], rowFocus: '1', left: 81, top: 24 } });
+test('the shared table respects focus and scrolling moved while loading', t => {
+  const run = mount(t);
   run.view.render(state([], { page: null, phase: 'loading' }), true, true);
   const next = run.get('events-next');
   next.focus();
   run.scroll.scrollLeft = 12;
   run.scroll.scrollTop = 9;
   run.view.render(state([{ id: '1' }]), false, true);
-  assert.equal(run.rows.get('1').details.open, true);
+  assert.equal(run.rows.get('1').summary.isConnected, true);
   assert.equal(run.document.activeElement, next);
   assert.deepEqual([run.scroll.scrollLeft, run.scroll.scrollTop], [12, 9]);
 });
 
-test('shared restoration falls back for missing rows and is abandoned after the section closes', t => {
-  const missing = mount(t, { restoreView: { messages: ['9'], rowFocus: '9', left: 3, top: 4 } });
-  missing.view.render(state([{ id: '1' }]), false, true);
-  assert.equal(missing.document.activeElement, missing.scroll);
-  const closed = mount(t, { restoreView: { messages: ['1'], rowFocus: '1', left: 81, top: 24 } });
-  closed.view.render(state([], { open: false, page: null }), false, true);
-  closed.view.render(state([{ id: '1' }]), false, true);
-  assert.equal(closed.rows.get('1').details.open, undefined);
-  assert.equal(closed.document.activeElement, closed.document.body);
-  assert.equal(closed.scroll.scrollLeft, 0);
-});
-
-test('shared capability denial clears rows and never restores retained view state', t => {
-  const run = mount(t, { enabled: false, capability: true,
-    restoreView: { messages: ['1'], rowFocus: '1', left: 81, top: 24 } });
+test('a disabled shared table hides its supplied rows and shows its capability hint', t => {
+  const run = mount(t, { enabled: false, capability: true });
   run.view.render(state([{ id: '1' }]), false, true);
   assert.equal(run.get('events-panel').hidden, true);
   assert.equal(run.get('events-unavailable').hidden, false);
@@ -351,19 +320,24 @@ for (const resource of ['executables', 'children', 'events', 'parameters', 'over
   });
 }
 
-test('B3 shared restoration and rejected busy paging preserve the saved position', t => {
+test('B3 rejected busy paging keeps the current scroll position and focus', async t => {
   const dom = detailDOM(), table = dom.get('history-table'), scroll = dom.get('history-scroll');
   const measured = geometry(dom.window, table, scroll, dom.get('history-toolbar'));
   const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order'].map(key => [key, () => {}]));
-  const owner = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions,
-    restoreView: { left: 28, top: 16, focus: 'next' } }, { resource: 'history', columns: 1, identity: 'id' });
+  const owner = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions },
+    { resource: 'history', columns: 1, identity: 'id' });
   const view = owner.mount({ emptyMessage: () => 'Empty.', pageInfo: () => 'Page loaded.' });
   t.after(view.dispose);
   view.render(readyState({ page: null, phase: 'loading' }), true, true);
-  click(dom.get('history-next'));
+  const next = dom.get('history-next');
+  scroll.scrollLeft = 28;
+  scroll.scrollTop = 16;
+  next.focus();
+  click(next);
   view.render(readyState(), false, true);
+  await Promise.resolve();
   assert.equal(measured.calls.length, 0);
   assert.equal(scroll.scrollLeft, 28);
   assert.equal(scroll.scrollTop, 16);
-  assert.equal(dom.document.activeElement, dom.get('history-next'));
+  assert.equal(dom.document.activeElement, next);
 });

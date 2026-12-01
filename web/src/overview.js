@@ -103,17 +103,16 @@ export function readSummary(response, page, metadata, display) {
   } catch { throw badResponse(response); }
 }
 
-export function createOverview({ api, metadata, publish, timeoutMs = 30000, retainedPaths = [],
-  autoRefresh = true, visible = true, pollIntervalMs = 30000, maxPollIntervalMs = 300000, restoreTimeline = null,
+export function createOverview({ api, metadata, publish, timeoutMs = 30000,
+  autoRefresh = true, visible = true, pollIntervalMs = 30000, maxPollIntervalMs = 300000,
   serverTime = null, monotonicNow }) {
   const display = createDisplay({ timeZone: metadata.display_timezone });
   const clock = createServerClock(serverTime, monotonicNow);
   let state = { phase: 'idle', selection: null, page: null, summary: null, error: null, notice: '',
-    operation: null, pageStale: false, summaryStale: false, timeline: {open:restoreTimeline?.open === true,
-      bucket:['day','hour'].includes(restoreTimeline?.bucket) ? restoreTimeline.bucket : 'day', page:null, scope:null, error:null,
-        stale:false} };
-  // Keep request paths only, never rows or cursor tokens in history.state or storage.
-  const contexts = new Map(retainedPaths.map(([id, path]) => [id, copyPath(path)]));
+    operation: null, pageStale: false, summaryStale: false,
+    timeline: { open: false, bucket: 'day', page: null, scope: null, error: null, stale: false } };
+  // Keep request paths for Back/Forward within this document.
+  const contexts = new Map();
   const key = (selection) => JSON.stringify({ ...selectionParams(selection), created: selection.created ?? null });
   let context = null;
   let generation = 0;
@@ -358,13 +357,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000, reta
       state = {...state,timeline:{...state.timeline,bucket,page:null,error:null,stale:false}};
       return retryTimeline();
     },
-    checkpointTimeline: () => ({open:state.timeline.open,bucket:state.timeline.bucket}),
     setVisible: loop.setVisible,
     togglePolling: () => loop.togglePaused(),
-    checkpoint() {
-      remember();
-      return [...contexts].map(([id, path]) => [id, copyPath(path)]);
-    },
     next() {
       if (!disposed && !busy() && state.page?.meta.has_more) return load(context.index + 1);
     },

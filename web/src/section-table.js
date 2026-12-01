@@ -4,15 +4,14 @@ import { reserveLoadingSpace } from './loading-space.js';
 import { mountTableViewport } from './table-viewport.js';
 
 // Own the DOM lifetime; adapters supply cells, filters and wording, never requests.
-export function mountSectionTable(root, { metadata, actions, restoreView = null }, {
+export function mountSectionTable(root, { metadata, actions }, {
   resource, columns, identity, sorts = [], enabled = true, capability = false,
   controlNames = ['toggle', 'retry', 'previous', 'next', 'latest', 'limit', 'scroll'],
-  scrollControl = 'scroll', pagingBusy = false, focusMode = 'hidden',
-  disclosures = [], focusFallback = [],
+  pagingBusy = false, focusMode = 'hidden',
 }) {
   const document = root.ownerDocument;
   const get = key => root.querySelector(`[data-${resource}-${key}]`);
-  const controls = Object.fromEntries(controlNames.map(key => [key, get(key === scrollControl ? 'scroll' : key)]));
+  const controls = Object.fromEntries(controlNames.map(key => [key, get(key)]));
   const { toggle, retry, previous, next, latest } = controls;
   const panel = get('panel'), status = get('status'), notice = get('notice'), scroll = get('scroll');
   const table = get('table'), body = table.querySelector('tbody'), rows = new Map(), listeners = [];
@@ -24,9 +23,7 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
     else viewport.cancelPageChange();
     actions.order(changes);
   }, sorts });
-  Object.assign(controls, order.headers);
-  const initialFocus = document.activeElement, initialScroll = { left: scroll.scrollLeft, top: scroll.scrollTop };
-  let returning = enabled ? restoreView : null, rendered = null, renderedStart = null, state = null, busy = true;
+  let rendered = null, renderedStart = null, state = null, busy = true;
   const element = (tag, value, className) => {
     const node = document.createElement(tag);
     if (value !== undefined) node.textContent = value;
@@ -67,35 +64,10 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
     }
     for (const [id, row] of rows) if (!wanted.has(id)) { row.node.remove(); rows.delete(id); }
   }
-  function restore(page, view) {
-    if (!returning || !page || busy) return;
-    for (const { saved, field, visible } of disclosures) {
-      if (!saved) continue;
-      for (const id of returning[saved] ?? []) {
-        const node = rows.get(id)?.[field];
-        if (node && (!visible || !node.hidden)) node.open = true;
-      }
-    }
-    view.restore?.(returning);
-    if (document.activeElement === initialFocus) {
-      const target = disclosures.map(({ focus, summary, field, visible }) => {
-        const row = rows.get(returning[focus]);
-        return row && (!visible || !row[field].hidden) ? row[summary] : null;
-      }).find(Boolean) || controls[returning.focus]
-        || (focusFallback.some(key => returning[key]) ? scroll : null);
-      target?.focus({ preventScroll: true });
-    }
-    if (scroll.scrollLeft === initialScroll.left && scroll.scrollTop === initialScroll.top) {
-      scroll.scrollLeft = returning.left;
-      scroll.scrollTop = returning.top;
-    }
-    returning = null;
-  }
   return {
     document, get, controls, panel, notice, status, scroll, rows, display, element, text, listen,
     get state() { return state; },
     get busy() { return busy; },
-    get returning() { return returning; },
     mount(view) {
       return {
         render(nextState, isBusy, authorized, executionStart = null) {
@@ -103,7 +75,6 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
           busy = isBusy;
           const focused = document.activeElement, rowFocused = body.contains(focused), panelFocused = panel.contains(focused);
           const position = { left: scroll.scrollLeft, top: scroll.scrollTop }, permitted = enabled && authorized;
-          if (!state.open) returning = null;
           if (capability) get('unavailable').hidden = enabled;
           view.availability?.();
           panel.hidden = !state.open || !permitted;
@@ -123,7 +94,7 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
           table.setAttribute('aria-busy', String(busy));
           if (!pagingBusy) showRetry();
           order.render(state.query, busy, panel.hidden);
-          view.filters?.(state, returning);
+          view.filters?.(state);
           notice.textContent = state.notice;
           const page = panel.hidden ? null : state.page;
           reserveSpace(!panel.hidden && state.phase === 'loading' && page === null, rendered !== null);
@@ -163,18 +134,7 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
           }
           scroll.scrollLeft = position.left;
           scroll.scrollTop = position.top;
-          const restoring = returning !== null;
-          restore(page, view);
-          viewport.update(page, { busy, reveal: !panel.hidden && !error && !state.stale && !restoring });
-        },
-        checkpoint() {
-          const saved = { left: scroll.scrollLeft, top: scroll.scrollTop };
-          for (const { saved: key, field, focus, summary } of disclosures) {
-            if (key) saved[key] = [...rows].filter(([, row]) => row[field]?.open).map(([id]) => id);
-            saved[focus] = [...rows].find(([, row]) => row[summary] === document.activeElement)?.[0] ?? null;
-          }
-          return { ...saved, ...view.checkpoint?.(),
-            focus: Object.keys(controls).find(key => controls[key] === document.activeElement) ?? null };
+          viewport.update(page, { busy, reveal: !panel.hidden && !error && !state.stale });
         },
         dispose() {
           reserveSpace(false);
@@ -189,7 +149,7 @@ export function mountSectionTable(root, { metadata, actions, restoreView = null 
           else status.textContent = notice.textContent = status.title = '';
           for (const node of Object.values(controls)) node.disabled = true;
           panel.hidden = retry.hidden = true;
-          state = returning = rendered = null;
+          state = rendered = null;
           view.dispose?.();
         },
       };

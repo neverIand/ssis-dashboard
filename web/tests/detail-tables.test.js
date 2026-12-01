@@ -38,7 +38,7 @@ function mount(t, tab, options = {}) {
 
 for (const [section, key, start] of [['executables', 'started_at', 'asc'], ['children', 'started_at', 'asc'],
   ['events', 'message_time', 'asc'], ['history', 'execution_id', 'desc']]) {
-  test(`${section}: sortable headers send one supported server order and retain focused headers across refresh/return`, async t => {
+  test(`${section}: sortable headers send one supported server order and retain focus across refresh`, async t => {
     const run = mount(t, section); await settle();
     assert.equal(run.calls.length, 2);
     const header = run.get(`${section}-header-${key}`);
@@ -50,12 +50,10 @@ for (const [section, key, start] of [['executables', 'started_at', 'asc'], ['chi
     assert.equal(run.document.activeElement, header);
     run.get('detail-refresh').dispatchEvent(new Event('click')); await settle();
     assert.equal(run.calls.length, 5); assert.equal(run.document.activeElement, header);
-    const saved = run.screen.checkpoint(); run.screen.dispose();
-    const next = mount(t, section, { restoreView: saved }); await settle();
-    assert.equal(next.calls.length, 2); assert.equal(next.document.activeElement, next.get(`${section}-header-${key}`));
-    const count = next.calls.length, nextHeader = next.get(`${section}-header-${key}`);
-    next.screen.dispose(); nextHeader.dispatchEvent(new Event('click'));
-    assert.equal(next.calls.length, count);
+    run.screen.dispose();
+    assert.equal(header.disabled, true, 'disposal disables the header button');
+    header.dispatchEvent(new Event('click'));
+    assert.equal(run.calls.length, 5);
   });
 }
 
@@ -74,17 +72,18 @@ test('ID sorts without visible ID columns retain a readable combined sort choice
   assert.equal(run.get('executables-header-started_at').parentElement.getAttribute('aria-sort'), 'none');
 });
 
-for (const section of sections) test(`${section}: page-size select preserves an arbitrary restored limit within a smaller metadata maximum`, async t => {
-  const first = mount(t, section); await settle(); const saved = first.screen.checkpoint(); first.screen.dispose();
-  saved[section].query.limit = 37;
-  const meta = metadata(); meta.limits.max_limit = 80;
-  const run = mount(t, section, { metadata: meta, restoreView: saved }); await settle();
+for (const section of sections) test(`${section}: page-size select preserves a nonstandard metadata default`, async t => {
+  const meta = metadata();
+  meta.limits.default_limit = 37;
+  meta.limits.max_limit = 80;
+  const run = mount(t, section, { metadata: meta }); await settle();
   const select = run.get(`${section}-limit`);
   assert.equal(select.tag, 'select'); assert.equal(select.value, '37');
   assert.deepEqual(select.children.map(node => node.value), ['25', '37', '50']);
   const options = [...select.children]; select.focus();
   run.get('detail-refresh').dispatchEvent(new Event('click')); await settle();
   assert.deepEqual(select.children, options); assert.equal(run.document.activeElement, select);
+  assert.equal(run.calls.at(-1).params.limit, 37);
   const before = run.calls.length; select.value = '25'; select.dispatchEvent(new Event('change')); await settle();
   assert.equal(run.calls.length, before + 1); assert.equal(run.calls.at(-1).params.limit, 25);
   if (['parameters', 'overrides'].includes(section)) {

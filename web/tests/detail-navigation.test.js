@@ -39,7 +39,7 @@ test('standalone or invalid return context has a safe default without accepting 
   assert.throws(() => readOverviewReturn('', { ...options, appBase: '//outside.invalid/app/' }));
 });
 
-function overviewRun(retainedPaths = [], { expired = false } = {}) {
+function overviewRun({ expired = () => false } = {}) {
   const calls = [], states = [];
   const api = { async get(resource, { params }) {
     calls.push({ resource, params });
@@ -47,48 +47,45 @@ function overviewRun(retainedPaths = [], { expired = false } = {}) {
       { code: 1, name: 'created', count: 0 }, { code: 2, name: 'running', count: 2 },
       { code: 4, name: 'failed', count: 0 }, { code: 7, name: 'succeeded', count: 0 }] }),
     meta: { ...envelope().meta, from: selection.from, to: selection.to, status_scope: 'all' } };
-    if (params.cursor && expired) throw new ApiError('http', { status: 400, code: 'cursor_expired' });
-    return { ...envelope([{ execution_id: params.cursor ? '8' : '9', folder_name: selection.folder,
-      project_name: selection.project, package_name: 'Probe.dtsx', status: { code: 2, name: 'running' },
+    if (params.cursor && expired()) throw new ApiError('http', { status: 400, code: 'cursor_expired' });
+    return { ...envelope([{ execution_id: params.cursor ? '8' : '9', folder_name: params.folder,
+      project_name: params.project, package_name: 'Probe.dtsx', status: { code: 2, name: 'running' },
       created_at: wireTime, started_at: null, ended_at: null, duration_seconds: null,
       elapsed_seconds: null, estimate: null, warning_count: 0, error_count: 0 }]),
     meta: { ...envelope().meta, from: selection.from, to: selection.to, as_of: wireTime, upper_id: '9',
       consistency: 'live', sort: 'execution_id', direction: 'desc', limit: 1,
-      has_more: !params.cursor, next_cursor: params.cursor ? null : 'retained-entry' } };
+      has_more: !params.cursor, next_cursor: params.cursor ? null : 'entry-two' } };
   } };
-  const owner = createOverview({ api, metadata: settings, retainedPaths, autoRefresh: false,
+  const owner = createOverview({ api, metadata: settings, autoRefresh: false,
     publish: state => states.push(state) });
   return { owner, calls, get state() { return states.at(-1); } };
 }
 
-test('selection return re-fetches a retained page path while a fresh document starts at page one', async () => {
+test('a fresh Overview opens the detail return selection at page one', async t => {
   const href = executionHref('9', selection, options);
-  const returned = readOverviewReturn(new URL(href, options.origin).search, options).selection;
-  const original = overviewRun();
-  await original.owner.apply(selection);
-  await original.owner.next();
-  const paths = original.owner.checkpoint();
-  original.owner.dispose();
-  for (const retain of [true, false]) {
-    const restored = overviewRun(retain ? paths : []);
-    await restored.owner.apply(returned, { restore: true });
-    assert.equal(restored.state.pageNumber, retain ? 2 : 1);
-    assert.equal(restored.calls[0].params.cursor, retain ? 'retained-entry' : undefined);
-    assert.equal(restored.calls.at(-1).resource, 'metrics/summary');
-    restored.owner.dispose();
-  }
+  const returned = readOverviewReturn(new URL(href, options.origin).search, options);
+  const fresh = overviewRun();
+  t.after(fresh.owner.dispose);
+  await fresh.owner.apply(parseSelection(new URL(returned.href, options.origin).search, settings));
+  assert.deepEqual(fresh.state.selection, selection);
+  assert.equal(fresh.state.pageNumber, 1);
+  assert.equal(fresh.calls[0].params.cursor, undefined);
+  assert.equal(fresh.calls.at(-1).resource, 'metrics/summary');
 });
 
-test('an expired retained return path resets once with an explanation', async () => {
-  const original = overviewRun();
-  await original.owner.apply(selection);
-  await original.owner.next();
-  const paths = original.owner.checkpoint();
-  original.owner.dispose();
-  const returned = overviewRun(paths, { expired: true });
-  await returned.owner.apply(selection, { restore: true });
-  assert.equal(returned.state.pageNumber, 1);
-  assert.equal(returned.calls.filter(call => call.resource === 'executions').length, 2);
-  assert.match(returned.state.notice, /expired/i);
-  returned.owner.dispose();
+test('an expired in-document page path resets once with an explanation', async t => {
+  let expired = false;
+  const run = overviewRun({ expired: () => expired });
+  t.after(run.owner.dispose);
+  await run.owner.apply(selection);
+  await run.owner.next();
+  assert.equal(run.state.pageNumber, 2);
+  await run.owner.apply({ ...selection, project: 'Other project' });
+  expired = true;
+  const start = run.calls.length;
+  await run.owner.apply(selection, { restore: true });
+  assert.equal(run.state.pageNumber, 1);
+  assert.deepEqual(run.calls.slice(start).filter(call => call.resource === 'executions').map(call => call.params.cursor),
+    ['entry-two', undefined]);
+  assert.match(run.state.notice, /expired/i);
 });

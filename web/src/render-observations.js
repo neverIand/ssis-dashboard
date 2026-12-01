@@ -1,21 +1,19 @@
 import { formatCode, formatId } from './display.js';
 import { mountSectionTable } from './section-table.js';
 
-export function mountObservationTable(root, { metadata, actions, restoreView = null, resource = 'executables' }) {
+export function mountObservationTable(root, { metadata, actions, resource = 'executables' }) {
   let entryPackage = null;
   const child = resource === 'children', singular = child ? 'package call' : 'executable';
   const idKey = child ? 'observation_id' : 'statistics_id';
   const columns = child ? { count: 5, name: 0, started_at: 1, ended_at: 2, duration: 3, state: 4 }
     : { count: 6, name: 1, started_at: 2, ended_at: 3, duration: 4, state: 5 };
-  const view = mountSectionTable(root, { metadata, actions, restoreView }, {
+  const view = mountSectionTable(root, { metadata, actions }, {
     resource,
     columns: columns.count,
     identity: idKey,
     pagingBusy: true,
     focusMode: 'moved',
-    scrollControl: 'region',
-    controlNames: ['toggle', 'retry', 'sort', 'limit', 'previous', 'next', 'latest', 'region'],
-    disclosures: [{ saved: 'openPaths', field: 'paths', focus: 'focusId', summary: 'summary' }],
+    controlNames: ['toggle', 'retry', 'sort', 'limit', 'previous', 'next', 'latest', 'scroll'],
     sorts: [{ key: 'started_at', label: 'Started', header: true }, {
       key: child ? 'observation_id' : 'statistics_id',
       label: child ? 'Observation ID' : 'Statistics ID',
@@ -68,8 +66,6 @@ export function mountObservationTable(root, { metadata, actions, restoreView = n
         executableId,
         packageField,
         callPath,
-        paths,
-        summary,
         packagePath,
         executionPath,
         item: null

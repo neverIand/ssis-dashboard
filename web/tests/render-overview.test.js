@@ -301,38 +301,7 @@ test('summary refresh failure uses the retained counts time and preserves full i
   assert.equal(dom.get('poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
 });
 
-test('a browser-cache checkpoint retains only paths/view anchors and restores them after fresh requests', async () => {
-  const dom = overviewDOM();
-  const config = { metadata: settings, appBase: '/app/',
-    api: { get: async resource => resource === 'executions' ? page([item('3'), item('2')]) : summary() } };
-  const view = mountOverview(dom.root, config);
-  await view.apply(defaultSelection(settings));
-  dom.body.children[1].children[0].firstChild.focus();
-  dom.window.scrollY = 240;
-  dom.scroll.scrollLeft = 72;
-  const saved = view.checkpoint();
-  assert.equal(saved.view.focusId, '2');
-  assert.doesNotMatch(JSON.stringify(saved), /package_name|elapsed_seconds|Probe/);
-  view.dispose();
-  dom.window.scrollY = 0;
-  dom.scroll.scrollLeft = 0;
-  const restored = mountOverview(dom.root, { ...config, retainedPaths: saved.paths, restoreView: saved.view });
-  saved.paths.length = 0;
-  await restored.apply(defaultSelection(settings), { restore: true });
-  assert.equal(dom.document.activeElement, dom.body.children[1].children[0].firstChild);
-  assert.equal(dom.window.scrollY, 240);
-  assert.equal(dom.scroll.scrollLeft, 72);
-  restored.dispose();
-  dom.window.scrollY = 0;
-  dom.scroll.scrollLeft = 0;
-  const changed = mountOverview(dom.root, { ...config, restoreView: saved.view });
-  await changed.apply({ ...defaultSelection(settings), folder: 'Different' }, { restore: true });
-  assert.equal(dom.window.scrollY, 0, 'An unrelated URL selection must not restore the old view');
-  assert.equal(dom.scroll.scrollLeft, 0);
-  changed.dispose();
-});
-
-test('pause/resume controls, manual refresh and a paused return checkpoint preserve user intent', async t => {
+test('Overview supports manual refresh while paused and reads the entry pause in a fresh document', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const dom = overviewDOM();
   let calls = 0;
@@ -341,6 +310,7 @@ test('pause/resume controls, manual refresh and a paused return checkpoint prese
     return resource === 'executions' ? page([item('3')]) : summary();
   } } };
   const view = mountOverview(dom.root, config);
+  t.after(view.dispose);
   await view.apply(defaultSelection(settings));
   assert.equal(dom.get('poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
   dom.get('poll-toggle').dispatchEvent(new Event('click'));
@@ -354,19 +324,20 @@ test('pause/resume controls, manual refresh and a paused return checkpoint prese
   await view.refresh();
   assert.equal(calls, 4);
   assert.equal(dom.get('poll-status').textContent, 'Updated 17:00:00 · auto refresh paused');
-  const saved = view.checkpoint();
-  assert.equal(saved.view.autoPaused, true);
+  assert.deepEqual(dom.window.history.state, { autoRefreshPaused: true });
   view.dispose();
-  const restored = mountOverview(dom.root, { ...config, retainedPaths: saved.paths, restoreView: saved.view });
-  await restored.apply(defaultSelection(settings), { restore: true });
+  const fresh = overviewDOM();
+  fresh.window.history.state = dom.window.history.state;
+  const reloaded = mountOverview(fresh.root, config);
+  t.after(reloaded.dispose);
+  await reloaded.apply(defaultSelection(settings));
   t.mock.timers.tick(60000);
   assert.equal(calls, 6);
-  assert.equal(dom.get('poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
-  dom.get('poll-toggle').dispatchEvent(new Event('click'));
+  assert.equal(fresh.get('poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
+  fresh.get('poll-toggle').dispatchEvent(new Event('click'));
   t.mock.timers.tick(0);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 8);
-  restored.dispose();
 });
 
 test('visibility listener performs one return refresh and is removed with the overview', async t => {
@@ -655,13 +626,12 @@ function geometry(window, table, scroll, toolbar) {
   };
   return { header, calls };
 }
-function overview(t, saved = null) {
+function overview(t) {
   const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
   const measured = geometry(dom.window, table, dom.scroll, dom.root.querySelector('.executions-toolbar'));
   let held = null;
   const reads = [];
   const view = mountOverview(dom.root, { metadata: timelineMetadata(), appBase: '/app/',
-    retainedPaths: saved?.paths, restoreView: saved?.view,
     api: { async get(resource, { params }) {
       reads.push(resource);
       if (resource !== 'executions') return timelineSummary();
@@ -703,19 +673,6 @@ test('B3 Overview: Next/Previous/First/Rows wait for the new page; refresh, sort
   await dom.view.apply(pagingSelection({ limit: 25, sort: 'created_at' }));
   await dom.view.apply(pagingSelection({ limit: 25, folder: 'Another folder' }));
   assert.equal(dom.calls.length, 3, 'manual/automatic refresh, sort and same-size filters never reveal');
-});
-
-test('B3 Overview: retained-page restore keeps its saved window position', async t => {
-  const first = overview(t);
-  await first.view.apply(pagingSelection());
-  click(first.get('executions-next')); await settle();
-  first.window.scrollY = 310;
-  const saved = first.view.checkpoint();
-  first.view.dispose();
-  const restored = overview(t, saved);
-  await restored.view.apply(pagingSelection(), { restore: true });
-  assert.deepEqual(restored.calls, [{ left: 13, top: 310 }]);
-  assert.equal(restored.window.scrollY, 310);
 });
 
 const flush = () => new Promise(resolve => setImmediate(resolve));

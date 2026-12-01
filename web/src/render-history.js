@@ -6,9 +6,9 @@ import { historyExecutionHref } from './history-navigation.js';
 import { mountSectionTable } from './section-table.js';
 import { positionPopover } from './ui.js';
 
-export function mountHistory(root, { metadata, actions, navigation, executionId, restoreView = null, showIdentity = false,
+export function mountHistory(root, { metadata, actions, navigation, executionId, showIdentity = false,
   notLoaded = 'No history loaded.', rememberChart = false }) {
-  const view = mountSectionTable(root, { metadata, actions, restoreView }, {
+  const view = mountSectionTable(root, { metadata, actions }, {
     resource: 'history',
     columns: 7,
     identity: 'execution_id',
@@ -24,14 +24,12 @@ export function mountHistory(root, { metadata, actions, navigation, executionId,
       'custom',
       'scroll'
     ],
-    sorts: [{ key: 'execution_id', label: 'Execution ID', header: true, initialDirection: 'desc' }],
-    disclosures: [{ focus: 'executionFocus', summary: 'link' }],
-    focusFallback: ['executionFocus']
+    sorts: [{ key: 'execution_id', label: 'Execution ID', header: true, initialDirection: 'desc' }]
   });
   const { document, get, controls, rows, panel, notice, display, element, text, listen } = view;
   const { apply, custom } = controls;
   const form = get('filters'), presets = new Map(), choices = new Map(), statusOptions = get('status-options');
-  const chart = mountHistoryChart(root, { metadata, restoreView: restoreView?.chart, remember: rememberChart,
+  const chart = mountHistoryChart(root, { metadata, remember: rememberChart,
     openExecution: id => { const href = rows.get(id)?.link.getAttribute('href'); if (href) document.defaultView.location.assign(href); } });
   let appliedStatus = null, commitOnClose = true, presetPointer = false;
   const statusesOpen = () => statusOptions.matches(':popover-open');
@@ -209,9 +207,9 @@ export function mountHistory(root, { metadata, actions, navigation, executionId,
     emptyMessage: (page, number) => number > 1 ? 'No executions remain on this page. Use Previous or First page.'
       : 'No executions match this package and status scope.',
     hide: () => closeStatuses({ commit: false }),
-    filters(state, returning) {
+    filters(state) {
       if (appliedStatus !== state.query.status) {
-        const chosen = appliedStatus === null && returning?.draft ? returning.draft : state.query.status.split(',');
+        const chosen = state.query.status.split(',');
         for (const [code, input] of choices) input.checked = chosen.includes(code);
         appliedStatus = state.query.status;
       }
@@ -228,19 +226,6 @@ export function mountHistory(root, { metadata, actions, navigation, executionId,
         + (identities > 1 ? ` · ${display.count(identities)} packages` : '');
     },
     afterStatus: positionStatuses,
-    restore(returning) {
-      if (returning.statusOptionsOpen === true && !panel.hidden) {
-        const first = choices.values().next().value;
-        first.autofocus = false;
-        statusOptions.showPopover(); positionStatuses();
-        first.autofocus = true;
-      }
-    },
-    checkpoint: () => ({
-      chart: chart.checkpoint(),
-      statusOptionsOpen: statusesOpen(),
-      draft: [...choices].filter(([, input]) => input.checked).map(([code]) => code)
-    }),
     beforeDispose: () => { closeStatuses({ commit: false }); chart.dispose(); },
     clear() {
       closeStatuses({ commit: false });

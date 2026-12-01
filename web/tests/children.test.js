@@ -212,17 +212,19 @@ test('visible call paths distinguish loops and tasks without merging repeated ca
   assert.equal(dom.get('children-next').getAttribute('aria-disabled'), 'false');
 });
 
-test('child view checkpoints restore anchors only after revalidation and clear coverage on disposal', async t => {
-  const dom = detailDOM(), get = async resource => resource.endsWith('/children') ? childPage() : detailResponse('17');
-  const options = { executionId: '17', appBase: '/app/', metadata: metadata(), api: { get } };
-  const first = mountDetail(dom.root, options); await flush();
-  dom.get('children-toggle').dispatchEvent(new Event('click')); await flush();
-  const paths = dom.childBody.firstChild.children[0].children[1]; paths.open = true; paths.firstChild.focus();
-  const saved = first.checkpoint(); first.dispose();
-  assert.doesNotMatch(JSON.stringify(saved), /Child.dtsx|source_name|duration_seconds|影狼/);
-  const second = mountDetail(dom.root, { ...options, restoreView: saved }); t.after(() => second.dispose()); await flush();
-  assert.equal(dom.childBody.firstChild.children[0].children[1].open, true);
-  second.dispose(); assert.equal(dom.childBody.children.length, 0); assert.equal(dom.get('children-status').textContent, '');
+test('disposing a detail view clears child rows and coverage', async t => {
+  const dom = detailDOM();
+  dom.window.location.hash = '#children';
+  const get = async resource => resource.endsWith('/children')
+    ? childPage(undefined, { availability: 'unknown', has_unidentified_starts: true }) : detailResponse('17');
+  const screen = mountDetail(dom.root, { executionId: '17', appBase: '/app/', metadata: metadata(), api: { get } });
+  t.after(screen.dispose);
+  await flush();
+  assert.match(dom.get('children-status').textContent, /no public numeric ID/);
+  assert.equal(dom.childBody.children.length, 1);
+  screen.dispose();
+  assert.equal(dom.childBody.children.length, 0);
+  assert.equal(dom.get('children-status').textContent, '');
 });
 
 test('a child deadline retains only its prior page and releases the shared owner for retry', async t => {

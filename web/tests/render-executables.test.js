@@ -9,9 +9,9 @@ import { childPage } from './child-fixture.js';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const paths = row => row.children[1].children[1];
-function mount(t, get, restoreView) {
+function mount(t, get) {
   const dom = detailDOM(), calls = [];
-  const screen = mountDetail(dom.root, { metadata: metadata(), executionId: '17', appBase: '/ops/app/', restoreView,
+  const screen = mountDetail(dom.root, { metadata: metadata(), executionId: '17', appBase: '/ops/app/',
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } } });
   t.after(() => screen.dispose());
   const click = key => dom.get(`executables-${key}`).dispatchEvent(new Event('click'));
@@ -88,23 +88,14 @@ test('section denial retains base identity; a later 404 clears it and moves remo
   assert.doesNotMatch(run.dom.body.textContent, /Task 影狼/);
 });
 
-test('retained open section restores only current path/view anchors after new requests and clears on disposal', async t => {
+test('disposing a detail view clears executable rows and disables section actions', async t => {
   const get = async resource => resource.endsWith('/executables') ? executablePage() : detailResponse('17');
-  const first = mount(t, get); await settle(); first.click('toggle'); await settle();
-  const row = first.dom.body.children[0];
-  paths(row).open = true; paths(row).firstChild.focus();
-  first.dom.get('executables-scroll').scrollLeft = 90;
-  const checkpoint = first.screen.checkpoint();
-  assert.doesNotMatch(JSON.stringify(checkpoint), /Task|Package|execution_path|duration_seconds/);
-  first.screen.dispose();
-  const next = mount(t, get, checkpoint); await settle();
-  assert.equal(next.calls.length, 2);
-  assert.equal(paths(next.dom.body.children[0]).open, true);
-  assert.equal(next.dom.document.activeElement, paths(next.dom.body.children[0]).firstChild);
-  assert.equal(next.dom.get('executables-scroll').scrollLeft, 90);
-  next.screen.dispose(); next.click('toggle'); await settle();
-  assert.equal(next.calls.length, 2);
-  assert.equal(next.dom.body.children.length, 0);
+  const run = mount(t, get); await settle();
+  assert.equal(run.calls.length, 2);
+  assert.equal(run.dom.body.children.length, 1);
+  run.screen.dispose(); run.click('toggle'); await settle();
+  assert.equal(run.calls.length, 2);
+  assert.equal(run.dom.body.children.length, 0);
 });
 
 const flush = () => new Promise(resolve => setImmediate(resolve));

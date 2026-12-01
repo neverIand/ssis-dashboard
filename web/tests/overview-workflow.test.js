@@ -123,14 +123,14 @@ test('relative page one rolls on refresh, Previous and First page; deeper cursor
   assert.equal(run.calls.some(call => 'created' in call.params), false);
 });
 
-test('a restored deeper preset path uses its old window and a fresh detail-return resolves page one', async t => {
+test('in-document Back reuses a deeper preset window and a fresh detail return starts at page one', async t => {
   const run = rolling(t), value = selection('?created=24h');
   await run.owner.apply(value); await run.owner.next();
-  const paths = run.owner.checkpoint();
-  const restored = rolling(t, { retainedPaths: paths });
-  restored.advance(60000); await restored.owner.apply(value, { restore: true });
-  assert.equal(restored.state.pageNumber, 2);
-  assert.equal(restored.state.page.meta.to, wireTime);
+  await run.owner.apply(selection('?created=7d'));
+  run.advance(60000); await run.owner.apply(value, { restore: true });
+  assert.equal(run.state.pageNumber, 2);
+  assert.equal(run.state.page.meta.to, wireTime);
+  assert.equal(run.calls.at(-2).params.cursor, 'page-two');
   const fresh = rolling(t); fresh.advance(60000);
   const returned = readOverviewReturn(new URL(executionHref('1', value, navigation), navigation.origin).search, navigation);
   await fresh.owner.apply(returned.selection);

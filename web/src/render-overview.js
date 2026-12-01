@@ -1,15 +1,14 @@
 import { createDisplay, errorLabel, formatCode, formatId, refreshStatus } from './display.js';
 import { executionHref } from './detail-navigation.js';
 import { createOverview } from './overview.js';
-import { selectionParams, selectionSearch } from './selection.js';
+import { selectionSearch } from './selection.js';
 import { mountTimeline } from './render-timeline.js';
 import { reserveLoadingSpace } from './loading-space.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
 import { breakableText, inlineStatus, modified, pollingButton } from './ui.js';
 import { mountTableViewport } from './table-viewport.js';
 
-export function mountOverview(root, { api, metadata, appBase, retainedPaths, restoreView = null,
-  serverTime = null, onSelect = () => {} }) {
+export function mountOverview(root, { api, metadata, appBase, serverTime = null, onSelect = () => {} }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -42,11 +41,9 @@ export function mountOverview(root, { api, metadata, appBase, retainedPaths, res
   const cardLinks = Object.fromEntries(Object.keys(cards).map(key => [key, root.querySelector(`[data-status-card="${key}"]`)]));
   let appliedSelection = null, summaryAvailable = false;
   let renderedPage = null;
-  let returning = restoreView;
-  let selectionKey = null;
-  let autoPaused = restoreView ? restoreView.autoPaused === true : readRefreshPause(window);
+  let autoPaused = readRefreshPause(window);
   let phase = 'idle';
-  const timelineView=mountTimeline(root,{metadata,restoreView:restoreView?.timeline,
+  const timelineView=mountTimeline(root,{metadata,
     actions:{toggle:()=>{void owner.toggleTimeline();},retry:()=>{void owner.retryTimeline();},
       bucket:value=>{void owner.setTimelineBucket(value);},
       // A bucket becomes an explicit custom Created range through the normal selection path.
@@ -215,16 +212,13 @@ export function mountOverview(root, { api, metadata, appBase, retainedPaths, res
     }
   }
 
-  const owner = createOverview({ api, metadata, retainedPaths, serverTime, autoRefresh: !autoPaused, restoreTimeline:restoreView?.timeline,
+  const owner = createOverview({ api, metadata, serverTime, autoRefresh: !autoPaused,
     visible: document.visibilityState !== 'hidden', publish(state) {
     const page = state.page;
     phase = state.phase;
     reserveSpace(state.phase === 'loading-list' && page === null, renderedPage !== null);
     const refreshing = state.operation === 'refresh' || state.operation === 'summary-retry';
     appliedSelection = state.selection;
-    selectionKey = state.selection === null ? null : JSON.stringify({ ...selectionParams(state.selection),
-      created: state.selection.created ?? null });
-    if (returning && returning.selectionKey !== selectionKey) returning = null;
     const currentPosition = refreshing && page !== null ? position() : null;
     const focused = document.activeElement;
     const rowFocus = body.contains(focused);
@@ -328,17 +322,7 @@ export function mountOverview(root, { api, metadata, appBase, retainedPaths, res
       (focused.isConnected ? focused : scroll).focus({ preventScroll: true });
     }
     if (currentPosition) restorePosition(currentPosition);
-    const restoring = returning !== null;
-    if (returning && !state.busy && state.selection !== null) {
-      if (page) {
-        if (returning.focusId !== null || returning.tableFocused) {
-          (rows.get(returning.focusId)?.cells[0].firstChild ?? scroll).focus({ preventScroll: true });
-        }
-        restorePosition(returning.position);
-      }
-      returning = null;
-    }
-    viewport.update(page, { busy: state.busy, reveal: !state.pageStale && state.phase !== 'list-error' && !restoring });
+    viewport.update(page, { busy: state.busy, reveal: !state.pageStale && state.phase !== 'list-error' });
   } });
   const retryList = () => { void owner.retryList(); };
   const pageAction = (control, action) => () => {
@@ -365,17 +349,11 @@ export function mountOverview(root, { api, metadata, appBase, retainedPaths, res
     apply(selection, options) {
       if (!options?.restore && selection && appliedSelection && selection.limit !== appliedSelection.limit) viewport.pageChange();
       else viewport.cancelPageChange();
-      if (!options?.restore) returning = null;
       return owner.apply(selection, options);
     },
     refresh: owner.refresh,
     effectiveWindow: owner.effectiveWindow,
     get autoPaused() { return autoPaused; },
-    checkpoint() {
-      const focusId = [...rows].find(([, record]) => record.row.contains(document.activeElement))?.[0] ?? null;
-      return { paths: owner.checkpoint(), view: { position: position(), focusId, selectionKey, autoPaused,
-        tableFocused: document.activeElement === scroll, timeline:{...owner.checkpointTimeline(),...timelineView.checkpoint()} } };
-    },
     dispose() {
       owner.dispose();
       reserveSpace(false);

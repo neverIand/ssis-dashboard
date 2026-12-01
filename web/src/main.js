@@ -7,7 +7,7 @@ import { mountInfoTips, mountSkipLink, mountThemeChoice } from './ui.js';
 
 const root = document.querySelector('[data-dashboard-app]');
 if (root) {
-  // Presentation only and independent of settings: mounted once, kept across cache restores.
+  // Presentation controls are independent of settings.
   mountThemeChoice(root);
   mountSkipLink(root);
   startApp(root, { window, mountTips: mountInfoTips,

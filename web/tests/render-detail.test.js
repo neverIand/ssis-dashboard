@@ -217,46 +217,30 @@ test('transient refresh is labeled with its old observation time; denial clears 
   assert.equal(attempts, 3);
 });
 
-test('a retained detail checkpoint carries only pause/view state and re-fetches before restoring', async t => {
+test('a fresh paused detail reads once and disposal detaches refresh and visibility controls', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const dom = detailDOM();
-  const options = { metadata: metadata(), executionId: detailResponse().data.execution_id, appBase: '/ops/app/' };
-  const first = mountDetail(dom.root, { ...options, api: { get: async resource => resource.endsWith('/executables') ? observations() : runningDetailResponse() } });
-  await settle();
-  dom.get('detail-poll-toggle').dispatchEvent(new Event('click'));
-  dom.get('detail-refresh').focus();
-  dom.window.scrollTo(0, 450);
-  const checkpoint = first.checkpoint();
-  assert.deepEqual(Object.keys(checkpoint).sort(), ['activeTab','autoPaused','childView','children','eventView','events','executableView','executables','executionId','focus','history','historyView','overrideView','overrides','parameterView','parameters','position']);
-  assert.equal(checkpoint.autoPaused, true);
-  assert.doesNotMatch(JSON.stringify(checkpoint), /package|cursor|event_counts|Main/);
-  first.dispose();
-  dom.window.history.state = { autoRefreshPaused: false };
-  dom.document.activeElement = dom.document.body;
-  dom.window.scrollTo(0, 0);
+  dom.window.history.state = { autoRefreshPaused: true };
   let calls = 0;
-  const second = mountDetail(dom.root, { ...options, restoreView: checkpoint,
+  const screen = mountDetail(dom.root, { metadata: metadata(), executionId: detailResponse().data.execution_id,
+    appBase: '/ops/app/',
     api: { async get(resource) { calls++; return resource.endsWith('/executables') ? observations() : runningDetailResponse(); } } });
+  t.after(screen.dispose);
   await settle();
   assert.equal(calls, 2);
-  assert.equal(dom.window.scrollY, 450);
-  assert.equal(dom.document.activeElement, dom.get('detail-refresh'));
   assert.equal(dom.get('detail-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   t.mock.timers.tick(60000);
   await settle();
   assert.equal(calls, 2);
-  second.dispose();
+  screen.dispose();
+  const replacements = dom.window.history.replacements.length;
   dom.document.dispatchEvent(new Event('visibilitychange'));
   dom.get('detail-refresh').dispatchEvent(new Event('click'));
   dom.get('detail-poll-toggle').dispatchEvent(new Event('click'));
   t.mock.timers.tick(60000);
-  assert.equal(calls, 2);
-  dom.window.history.state = { autoRefreshPaused: true };
-  const resumed = mountDetail(dom.root, { ...options, restoreView: { ...checkpoint, autoPaused: false },
-    api: { get: async resource => resource.endsWith('/executables') ? observations() : runningDetailResponse() } });
-  t.after(resumed.dispose);
   await settle();
-  assert.equal(resumed.checkpoint().autoPaused, false);
+  assert.equal(calls, 2);
+  assert.equal(dom.window.history.replacements.length, replacements);
 });
 
 test('running detail records pause and resume on its entry and a tab replacement keeps it', async t => {
@@ -286,7 +270,7 @@ test('running detail records pause and resume on its entry and a tab replacement
   const beforeRefresh = calls.length;
   dom.get('detail-refresh').dispatchEvent(new Event('click')); await settle();
   assert.deepEqual(calls.slice(beforeRefresh), ['executions/17', 'executions/17/children']);
-  assert.equal(screen.checkpoint().autoPaused, true);
+  assert.equal(dom.get('detail-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   const beforeResume = location.href;
   toggle();
   assert.deepEqual(history.state, { ...entry, autoRefreshPaused: false });
@@ -306,7 +290,6 @@ test('fresh running detail reads only a boolean pause from its entry', async t =
     t.after(screen.dispose);
     await settle();
     const paused = state?.autoRefreshPaused === true;
-    assert.equal(screen.checkpoint().autoPaused, paused);
     assert.equal(dom.get('detail-poll-toggle').getAttribute('aria-label'), paused ? 'Resume auto refresh' : 'Pause auto refresh');
     assert.deepEqual(dom.window.history.state, state);
     screen.dispose();
@@ -329,11 +312,10 @@ test('detail return filters are validated after metadata and never sent to its A
   assert.equal(dom.get('detail-poll-status').textContent, '');
 });
 
-test('late retained restoration respects focus and scroll moved during revalidation', async t => {
+test('initial detail loading respects focus and scroll moved before the base read completes', async t => {
   const dom = detailDOM(), pending = deferred();
   const id = detailResponse().data.execution_id;
   const screen = mountDetail(dom.root, { metadata: metadata(), executionId: id, appBase: '/ops/app/',
-    restoreView: { executionId: id, autoPaused: true, focus: 'refresh', position: { x: 0, y: 500 } },
     api: { get: resource => resource.endsWith('/executables') ? Promise.resolve(observations()) : pending.promise } });
   t.after(screen.dispose);
   dom.get('overview-link').focus();
@@ -360,7 +342,6 @@ test('ended detail disables Pause with an explanation, ignores visible return an
   assert.equal(dom.get('detail-refresh').disabled, false);
   assert.equal(dom.get('detail-poll-status').textContent, 'Execution ended · updated 17:00:00');
   toggle.dispatchEvent(new Event('click'));
-  assert.equal(screen.checkpoint().autoPaused, false);
   assert.equal(dom.window.history.state, null);
   for (const state of ['hidden', 'visible']) {
     dom.document.visibilityState = state;
@@ -393,17 +374,6 @@ test('ending an execution returns focused Pause to Refresh and leaves other focu
   }
 });
 
-test('a retained Pause focus revalidating an ended execution restores to enabled Refresh', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
-  const dom = detailDOM(), id = detailResponse().data.execution_id;
-  const screen = mountDetail(dom.root, { metadata: metadata(), executionId: id, appBase: '/ops/app/',
-    restoreView: { executionId: id, autoPaused: true, focus: 'toggle' },
-    api: { async get(resource) { return resource.endsWith('/executables') ? observations() : detailResponse(); } } });
-  t.after(screen.dispose); await settle();
-  assert.equal(dom.get('detail-poll-toggle').disabled, true);
-  assert.equal(dom.document.activeElement, dom.get('detail-refresh'));
-});
-
 test('a later running read restores the toggle and respects the retained user pause', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   for (const paused of [false, true]) {
@@ -421,7 +391,7 @@ test('a later running read restores the toggle and respects the retained user pa
     dom.get('detail-refresh').dispatchEvent(new Event('click'));
     await settle();
     assert.equal(toggle.disabled, true);
-    assert.equal(screen.checkpoint().autoPaused, paused);
+    assert.equal(dom.window.history.state?.autoRefreshPaused === true, paused);
     ended = false;
     dom.get('detail-refresh').dispatchEvent(new Event('click'));
     await settle();
@@ -437,27 +407,32 @@ test('a later running read restores the toggle and respects the retained user pa
   }
 });
 
-test('ended cache return and fresh reload each refetch once without retaining a terminal flag or scheduling a timer', async t => {
+test('reloading an ended detail refetches the base and fragment tab once and leaves polling off', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
-  const dom = detailDOM();
-  let reads = 0, checkpoint = null;
-  for (const arrival of ['initial', 'cache', 'reload']) {
-    const before = reads;
-    const screen = mountDetail(dom.root, { metadata: metadata(), executionId: detailResponse().data.execution_id,
-      appBase: '/ops/app/', restoreView: arrival === 'cache' ? checkpoint : null,
-      api: { async get(resource) { reads++; return resource.endsWith('/executables') ? observations() : detailResponse(); } } });
-    t.after(screen.dispose);
-    await settle();
-    assert.equal(reads, before + 2, arrival);
-    assert.equal(dom.get('detail-poll-toggle').disabled, true);
-    checkpoint = screen.checkpoint();
-    assert.equal(checkpoint.autoPaused, false);
-    assert.equal(Object.hasOwn(checkpoint, 'terminal'), false);
-    t.mock.timers.tick(70000);
-    await settle();
-    assert.equal(reads, before + 2, arrival);
-    screen.dispose();
-  }
+  const reads = [];
+  const mount = dom => mountDetail(dom.root, { metadata: metadata(), executionId: '17', appBase: '/ops/app/',
+    api: { async get(resource) {
+      reads.push(resource);
+      return resource.endsWith('/children') ? childPage() : detailResponse('17');
+    } } });
+  const first = detailDOM();
+  first.window.location.hash = '#children';
+  const initial = mount(first);
+  t.after(initial.dispose);
+  await settle();
+  assert.deepEqual(reads, ['executions/17', 'executions/17/children']);
+  initial.dispose();
+  const fresh = detailDOM();
+  fresh.window.location.hash = first.window.location.hash;
+  fresh.window.history.state = first.window.history.state;
+  const reloaded = mount(fresh);
+  t.after(reloaded.dispose);
+  await settle();
+  assert.deepEqual(reads.slice(2), ['executions/17', 'executions/17/children']);
+  assert.equal(fresh.get('detail-poll-toggle').disabled, true);
+  t.mock.timers.tick(70000);
+  await settle();
+  assert.equal(reads.length, 4);
 });
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');

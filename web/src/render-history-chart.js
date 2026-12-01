@@ -9,18 +9,16 @@ function storedOpen(window) {
   catch { return null; }
 }
 
-export function mountHistoryChart(root, { metadata, restoreView = null, remember = false, openExecution = null }) {
+export function mountHistoryChart(root, { metadata, remember = false, openExecution = null }) {
   const document = root.ownerDocument, get = (key) => root.querySelector(`[data-history-chart-${key}]`);
   const toggle = get('toggle'), panel = get('panel'), svg = get('plot'), selectedText = get('selected'), scale = get('scale'),
     empty = get('empty');
   const xAxis = get('x-axis'), yAxis = get('y-axis'), count = get('count'), mixed = get('mixed');
   const window = document.defaultView;
-  const display = createDisplay({ timeZone: metadata.display_timezone }), rows = new Map(), controls = { toggle };
-  const initialFocus = document.activeElement;
+  const display = createDisplay({ timeZone: metadata.display_timezone }), rows = new Map();
   const reserveSpace = reserveLoadingSpace(panel);
-  let open = restoreView ? restoreView.open === true : remember ? storedOpen(window) ?? true : false;
-  let selected = restoreView?.selected ?? null, returning = restoreView, current = null,
-    rendered = null, order = [];
+  let open = remember ? storedOpen(window) ?? true : false;
+  let selected = null, current = null, rendered = null, order = [];
   const shape = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
   const duration = (value) => value === null ? 'Unavailable' : display.duration(value);
   function describe(item) {
@@ -173,11 +171,6 @@ export function mountHistoryChart(root, { metadata, restoreView = null, remember
     if (visible && plotFocused && (!focused.isConnected || !active)) {
       (active && rows.get(selected)?.group || toggle).focus({ preventScroll: true });
     }
-    if (returning && visible && page && !busy) {
-      if (document.activeElement === initialFocus) (returning.focus === 'plot' ? rows.get(selected)?.group
-        : controls[returning.focus])?.focus({ preventScroll: true });
-      returning = null;
-    }
   }
   const toggled = () => {
     if (!current?.visible) return;
@@ -188,12 +181,6 @@ export function mountHistoryChart(root, { metadata, restoreView = null, remember
   toggle.addEventListener('click', toggled);
   return {
     render,
-    checkpoint: () => ({
-      open,
-      selected,
-      focus: svg.contains(document.activeElement) ? 'plot' : Object.keys(controls).find((key) =>
-        controls[key] === document.activeElement) ?? null
-    }),
     dispose() {
       reserveSpace(false);
       toggle.removeEventListener('click', toggled);
@@ -203,7 +190,7 @@ export function mountHistoryChart(root, { metadata, restoreView = null, remember
       clear();
       panel.hidden = toggle.disabled = true;
       attribute(toggle, 'aria-expanded', false);
-      current = returning = selected = null;
+      current = selected = null;
     }
   };
 }

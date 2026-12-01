@@ -25,8 +25,9 @@ function setup(t, get = async resource => response(resource), options = {}) {
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } }, publish: state => states.push(state) });
   t.after(() => owner.dispose()); return { owner, calls, get state() { return states.at(-1); } };
 }
-function screen(t, get, options = {}) {
+function screen(t, get, { hash = '', ...options } = {}) {
   const dom = detailDOM(), calls = [];
+  dom.window.location.hash = hash;
   const mounted = mountDetail(dom.root, { executionId: '17', metadata, appBase: '/ops/app/', ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } } });
   t.after(() => mounted.dispose()); return { ...dom, mounted, calls };
@@ -110,7 +111,7 @@ test('selecting a parameter scope resets the page, updates the presets, and uses
   assert.equal(dom.window.location.search, '');
 });
 
-test('parameter scope and cursor restore with the tab and a fresh read without putting either in the URL', async t => {
+test('Parameters keeps its scope and cursor across tab switches within a document', async t => {
   const get = async (resource, { params }) => resource.endsWith('/values')
     ? parameterPage([parameterRow(params.cursor ? '2' : '1')], { has_more: !params.cursor, next_cursor: params.cursor ? null : 'next' })
     : response(resource);
@@ -119,20 +120,16 @@ test('parameter scope and cursor restore with the tab and a fresh read without p
   click(scopeButton(dom, 'package')); await flush(); click(dom.get('parameters-next')); await flush();
   click(dom.get('executables-toggle')); await flush(); click(dom.get('parameters-toggle')); await flush();
   assert.deepEqual(dom.calls.at(-1).params, { ...query, scope: 'package', cursor: 'next' });
-  scopeButton(dom, 'package').focus();
-  const saved = dom.mounted.checkpoint();
-  const restored = screen(t, get, { restoreView: saved }); await flush();
-  assert.deepEqual(restored.calls.at(-1).params, { ...query, scope: 'package', cursor: 'next' });
-  assert.equal(restored.parameterBody.firstChild.dataset.parameterId, '2');
-  assert.equal(scopeButton(restored, 'package').getAttribute('aria-pressed'), 'true');
-  assert.equal(restored.document.activeElement, scopeButton(restored, 'package'));
-  assert.equal(restored.window.location.hash, '#parameters');
-  assert.equal(restored.window.location.search, '');
-  click(dom.get('executables-toggle')); await flush();
-  const inactive = screen(t, get, { restoreView: dom.mounted.checkpoint() }); await flush();
-  assert.equal(inactive.calls.some(call => call.resource.endsWith('/values')), false);
-  click(inactive.get('parameters-toggle')); await flush();
-  assert.deepEqual(inactive.calls.at(-1).params, { ...query, scope: 'package', cursor: 'next' });
+  assert.equal(dom.parameterBody.firstChild.dataset.parameterId, '2');
+  assert.equal(scopeButton(dom, 'package').getAttribute('aria-pressed'), 'true');
+  const { hash, search } = dom.window.location;
+  assert.equal(hash, '#parameters');
+  assert.equal(search, '');
+  dom.mounted.dispose();
+  const fresh = screen(t, get, { hash }); await flush();
+  assert.deepEqual(fresh.calls.at(-1).params, query);
+  assert.equal(fresh.parameterBody.firstChild.dataset.parameterId, '1');
+  assert.equal(scopeButton(fresh, 'all').getAttribute('aria-pressed'), 'true');
 });
 
 test('selecting All during an in-flight scoped request aborts it and ignores a late response', async t => {
@@ -203,8 +200,8 @@ test('parameters keep server scope/ID order when BIGINT IDs fall across a scope 
   assert.throws(() => readParameterPage(oldMeta, '17', query, metadata, display), error => error.kind === 'invalid_response');
 });
 
-test('disabled capability discards restored parameters and all programmatic reads while other detail work continues', async t => {
-  const run = setup(t, undefined, { metadata: parameterMetadata(false), restoreParameters: { open: true, query, path: { entries: ['private-old'], index: 0 } } });
+test('disabled Parameters blocks programmatic reads while base detail can refresh', async t => {
+  const run = setup(t, undefined, { metadata: parameterMetadata(false) });
   await run.owner.load(); await run.owner.section('parameters').select(); await run.owner.section('parameters').retry(); await run.owner.section('parameters').latest();
   await run.owner.section('parameters').order({ limit: 8 }); await run.owner.refresh();
   assert.equal(run.calls.length, 2); assert.equal(run.state.parameters.open, false); assert.equal(run.state.parameters.page, null);
@@ -249,28 +246,39 @@ test('parameter transient failures retain only their current page; denial/malfor
   }
 });
 
-test('a restored cursor invalidated by policy resets once and a failed fallback cannot retain old values', async t => {
-  let reads = 0;
+test('a cursor invalidated by policy on refresh resets once and a failed fallback clears old values', async t => {
+  let invalidated = false;
   const run = setup(t, async (resource, { params }) => {
     if (!resource.endsWith('/values')) return response(resource);
-    reads++; if (params.cursor) throw new ApiError('http', { status: 400, code: 'invalid_cursor' });
-    throw new ApiError('http', { status: 503 });
-  }, { restoreParameters: { open: true, query, path: { entries: [null, 'old-policy'], index: 1, cohort: { as_of: 'old', upper_id: '10' } } } });
-  await run.owner.load(); assert.equal(reads, 2); assert.equal(run.state.parameters.pageNumber, 1);
+    if (invalidated) {
+      if (params.cursor) throw new ApiError('http', { status: 400, code: 'invalid_cursor' });
+      throw new ApiError('http', { status: 503 });
+    }
+    return params.cursor ? parameterPage([parameterRow('2')])
+      : parameterPage([parameterRow('1')], { has_more: true, next_cursor: 'old-policy' });
+  });
+  await run.owner.load(); await run.owner.section('parameters').select(); await run.owner.section('parameters').next();
+  assert.equal(run.state.parameters.pageNumber, 2); assert.ok(run.state.parameters.page);
+  invalidated = true;
+  const start = run.calls.length;
+  await run.owner.refresh();
+  assert.deepEqual(run.calls.slice(start).map(call => call.params), [undefined, { ...query, cursor: 'old-policy' }, query]);
+  assert.equal(run.state.parameters.pageNumber, 1);
   assert.equal(run.state.parameters.page, null); assert.equal(run.state.parameters.error.status, 503);
-  assert.deepEqual(run.calls.at(-1).params, query);
 });
 
 test('an old parameter order cursor resets once and successfully loads the first scope-ordered page', async t => {
-  const reads = [];
+  let upgraded = false;
   const run = setup(t, async (resource, { params }) => {
     if (!resource.endsWith('/values')) return response(resource);
-    reads.push(params);
+    if (!upgraded) return parameterPage([parameterRow('1')], { has_more: true, next_cursor: 'old-id-order' });
     if (params.cursor) throw new ApiError('http', { status: 400, code: 'invalid_cursor' });
     return parameterPage([parameterRow('9', { object_type: { code: 20, name: 'project' } }), parameterRow('1')]);
-  }, { restoreParameters: { open: true, query, path: { entries: [null, 'old-id-order'], index: 1 } } });
-  await run.owner.load();
-  assert.deepEqual(reads, [{ ...query, cursor: 'old-id-order' }, query]);
+  });
+  await run.owner.load(); await run.owner.section('parameters').select();
+  upgraded = true;
+  await run.owner.section('parameters').next();
+  assert.deepEqual(run.calls.slice(2).map(call => call.params), [{ ...query, cursor: 'old-id-order' }, query]);
   assert.equal(run.state.parameters.pageNumber, 1); assert.equal(run.state.parameters.error, null);
   assert.deepEqual(run.state.parameters.page.data.map(row => row.execution_parameter_id), ['9', '1']);
 });
@@ -290,7 +298,11 @@ test('parameter deadlines, A to B to A generations and disposal reject late read
   pending[3].reject(new Error('aborted')); await late; assert.equal(run.state.parameters.error.kind, 'timeout');
   const disposed = run.owner.section('parameters').retry(); await flush(); const lastPublished = run.state;
   run.owner.dispose(); pending[4].resolve(parameterPage()); await disposed;
-  assert.equal(run.state, lastPublished); assert.equal(run.owner.section('parameters').checkpoint().open, false);
+  assert.equal(pending[4].signal.aborted, true);
+  assert.equal(run.state, lastPublished);
+  const reads = run.calls.length;
+  await run.owner.section('parameters').select(); await run.owner.refresh();
+  assert.equal(run.calls.length, reads);
 });
 
 test('the completion-based scheduler coalesces refresh and visibility recovery behind pending parameter work', async t => {
@@ -389,17 +401,16 @@ test('invalid redaction clears all parameter DOM text and 404 clears the visible
   mode = '404'; dom.get('parameters-retry').dispatchEvent(new Event('click')); await flush(); assert.equal(dom.field('package').textContent, 'Execution 17'); assert.equal(dom.field('status').hidden, true);
 });
 
-test('parameter checkpoints keep only IDs/view state and disabled or changed metadata revalidates before restoration', async t => {
-  const dom = screen(t, async resource => resource.endsWith('/values') ? parameterPage([parameterRow('1', { name: 'private-name-canary', value: 'private-value-canary '.repeat(20) })]) : response(resource));
-  await flush(); dom.get('parameters-toggle').dispatchEvent(new Event('click')); await flush();
-  const value = dom.parameterBody.children[0].children[3].children[1]; value.open = true; value.children[0].focus();
-  const checkpoint = dom.mounted.checkpoint(); assert.doesNotMatch(JSON.stringify(checkpoint), /private-name-canary|private-value-canary|sql_type|redaction_reason/);
-  dom.mounted.dispose();
-  const blocked = screen(t, async resource => response(resource), { metadata: parameterMetadata(false), restoreView: checkpoint }); await flush();
-  assert.equal(blocked.calls.length, 2); assert.equal(blocked.get('parameters-panel').hidden, true); assert.equal(blocked.get('parameters-toggle').disabled, true);
-  const changed = screen(t, async resource => response(resource), { restoreView: checkpoint }); await flush();
-  assert.equal(changed.calls.at(-1).resource, 'executions/17/values'); assert.ok(changed.parameterBody.textContent.includes('1.2300'));
-  assert.doesNotMatch(changed.parameterBody.textContent, /private-value-canary/); assert.equal(changed.document.activeElement, changed.get('parameters-scroll'));
+test('a direct Parameters link follows the current values capability', async t => {
+  const get = async resource => response(resource);
+  const blocked = screen(t, get, { hash: '#parameters', metadata: parameterMetadata(false) }); await flush();
+  assert.deepEqual(blocked.calls.map(call => call.resource), ['executions/17', 'executions/17/executables']);
+  assert.equal(blocked.get('parameters-panel').hidden, true);
+  assert.equal(blocked.get('parameters-toggle').disabled, true);
+  const enabled = screen(t, get, { hash: '#parameters' }); await flush();
+  assert.deepEqual(enabled.calls.map(call => call.resource), ['executions/17', 'executions/17/values']);
+  assert.deepEqual(enabled.calls.at(-1).params, query);
+  assert.match(enabled.parameterBody.textContent, /1\.2300/);
 });
 
 test('invalid sizes remain editable, busy size changes cannot mislabel the applied page, and disposal removes handlers', async t => {

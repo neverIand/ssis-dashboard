@@ -25,8 +25,9 @@ function setup(t, get = async (...args) => response(...args), options = {}) {
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } }, publish: state => states.push(state) });
   t.after(() => owner.dispose()); return { owner, calls, states, get state() { return states.at(-1); } };
 }
-function screen(t, get = async (...args) => response(...args), options = {}) {
+function screen(t, get = async (...args) => response(...args), { hash = '', ...options } = {}) {
   const dom = detailDOM(), calls = [];
+  dom.window.location.hash = hash;
   const mounted = mountDetail(dom.root, { executionId: '17', metadata, appBase: '/ops/app/', ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } } });
   t.after(() => mounted.dispose()); return { ...dom, mounted, calls };
@@ -76,8 +77,7 @@ test('wrong section, path, identity, redaction or policy fails closed without st
 });
 
 test('values capability blocks both value sections while override display policy permits redacted metadata', async t => {
-  const restore = { open: true, query, path: { entries: [null, 'old-policy'], index: 1 } };
-  const blocked = setup(t, undefined, { metadata: overrideMetadata(false), restoreOverrides: restore });
+  const blocked = setup(t, undefined, { metadata: overrideMetadata(false) });
   await blocked.owner.load(); await blocked.owner.section('overrides').select(); await blocked.owner.section('parameters').select();
   await blocked.owner.section('overrides').order({ limit: 8 }); await blocked.owner.section('overrides').next(); await blocked.owner.section('overrides').previous();
   await blocked.owner.section('overrides').retry(); await blocked.owner.section('overrides').latest(); await blocked.owner.refresh();
@@ -172,7 +172,10 @@ test('override deadline, A-to-B-to-A generations and disposal suppress late valu
   pending[3].reject(new Error('aborted')); await late; assert.equal(run.state.overrides.error.kind, 'timeout');
   const disposed = run.owner.section('overrides').retry(); await flush(); const published = run.state;
   run.owner.dispose(); pending[4].resolve(overridePage()); await disposed; assert.equal(run.state, published);
-  assert.equal(run.owner.section('overrides').checkpoint().open, false);
+  assert.equal(pending[4].signal.aborted, true);
+  const reads = run.calls.length;
+  await run.owner.section('overrides').select(); await run.owner.refresh();
+  assert.equal(run.calls.length, reads);
 });
 
 test('override UI shows only property, value and sensitivity with exact path expansion and distinct value states', async t => {
@@ -224,20 +227,20 @@ test('policy-hidden values keep paths available while redaction clears old expan
   path.children[0].focus(); click(dom, 'detail-refresh'); await flush(); assert.equal(dom.document.activeElement, path.children[0]);
 });
 
-test('override checkpoints contain IDs and cursors only; metadata policy is revalidated before restoring paths and values', async t => {
-  const dom = screen(t, async (resource, options) => options.params?.section === 'overrides' ? overridePage([overrideRow('1',
-    { property_path: 'private-path-canary', value: 'private-value-canary '.repeat(20) })]) : response(resource, options));
-  await flush(); click(dom, 'overrides-toggle'); await flush(); const row = dom.overrideBody.children[0];
-  row.children[0].children[1].open = row.children[1].children[1].open = true; row.children[1].children[1].children[0].focus();
-  const checkpoint = dom.mounted.checkpoint(); assert.doesNotMatch(JSON.stringify(checkpoint), /private-path-canary|private-value-canary|property_path|redaction_reason/);
-  dom.mounted.dispose(); const blocked = screen(t, undefined, { metadata: overrideMetadata(false), restoreView: checkpoint }); await flush();
-  assert.equal(blocked.calls.length, 2); assert.equal(blocked.get('overrides-toggle').disabled, true);
-  const policy = screen(t, async (resource, options) => options.params?.section === 'overrides' ? overridePage([overrideRow('1',
-    { redacted: true, redaction_reason: 'policy', value: null })]) : response(resource, options), { metadata: overrideMetadata(true,false), restoreView: checkpoint });
+test('a direct Overrides link follows current values and override display policies', async t => {
+  const hash = '#overrides';
+  const blocked = screen(t, undefined, { hash, metadata: overrideMetadata(false) }); await flush();
+  assert.deepEqual(blocked.calls.map(call => call.resource), ['executions/17', 'executions/17/executables']);
+  assert.equal(blocked.get('overrides-toggle').disabled, true);
+  const redacted = overridePage([overrideRow('1', { redacted: true, redaction_reason: 'policy', value: null })]);
+  const policy = screen(t, async (resource, options) => options.params?.section === 'overrides' ? redacted : response(resource, options),
+    { hash, metadata: overrideMetadata(true, false) });
   await flush(); assert.equal(policy.get('overrides-policy').hidden, false); assert.equal(policy.get('overrides-toggle').disabled, false);
-  assert.equal(policy.overrideBody.children[0].children[0].children[1].open, true);
-  assert.equal(policy.overrideBody.children[0].children[1].children[1].open, false); assert.equal(policy.document.activeElement, policy.get('overrides-scroll'));
-  const enabled = screen(t, undefined, { restoreView: policy.mounted.checkpoint() }); await flush();
+  const row = policy.overrideBody.firstChild;
+  assert.match(row.textContent, /Redacted \(policy\)/);
+  assert.equal(row.children[0].children[1].hidden, false);
+  assert.equal(row.children[1].children[1].hidden, true);
+  const enabled = screen(t, undefined, { hash }); await flush();
   assert.equal(enabled.get('overrides-policy').hidden, true); assert.ok(enabled.overrideBody.textContent.includes('1.2300'));
 });
 

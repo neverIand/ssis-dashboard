@@ -48,7 +48,6 @@ export function mountTableOrder(root, { resource, metadata, onOrder, sorts = [] 
       ? current.direction === 'asc' ? 'desc' : 'asc' : item.initialDirection ?? 'asc' });
   });
   return {
-    headers,
     render(query, busy, hidden) {
       current = query; blocked = busy || hidden; sync(query);
       for (const node of [limit, sort, ...Object.values(headers)].filter(Boolean)) {
