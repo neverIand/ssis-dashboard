@@ -217,6 +217,24 @@ A change to `web/src/styles.css` meant to look the same is checked in a browser,
 5. Repeat on the Overview with the browser emulating `prefers-reduced-motion: reduce`, then `forced-colors: active` (DevTools rendering emulation). Take one sample after a row update and one while a slowed refresh is still running, so the Refresh icon's `data-refreshing` state is on screen. With a touch device emulated, confirm `matchMedia('(pointer: coarse)').matches` and compare once with a picker open. Next action 40's in-app browser could not emulate these conditions, so its rules under them rely on the parsed-rule tests.
 6. Expect zero differences, or name each accepted one and why it has no visible effect. Hover, focus and fractional widths need separate checks. Remove the baseline copy before measuring the packaged size, and rebuild before shipping.
 
+## Page load baseline
+
+A scripted, repeatable measurement of what each page loads. It uses the packaged build served by Flask at `/app/` against the local SSISDB, not the Vite development server. The tools are in the ignored `.local/tools/load-baseline/` (its README gives the exact commands). They drive an installed Chrome or Edge headless over the DevTools protocol.
+
+- **Per page:** Overview, execution detail and History, cold (fresh context, cache disabled) and warm (fresh context after one priming load), 5 runs each with the median reported, locally and with an assumed throttled profile (20/10 Mbit/s, 40 ms). Measured: requests, transferred and decoded bytes, DOMContentLoaded, load and the first data in the DOM.
+- **Navigation:** Overview → execution → History → Back, with requests and bytes per step.
+- **Coverage:** JavaScript executed while each page loads.
+- **Record:** the browser, machine and commit. Re-run after any change to the build shape and compare. A missing data marker is a time-out, not a fast load.
+
+Results of 1 December 2026, before and after the split into one entry per page: `.local/reports/frontend/20261201-load-baseline/README.md`. Summary:
+
+- The packaged initial load fell from 58,264 B (one bundle) to 37,220 / 40,988 / 33,081 B gzip for Overview / detail / History. Q2's removal contributed 2,209 B.
+- On the uncompressed development server, cold asset bytes fell 32–46%, for 2–3 more parallel requests.
+- The first visit to another page downloads that page's own chunks once.
+- Timings were not separated from SQL and server time, so no speed change is claimed.
+
+With a shared chunk blocked, a snapshot of the Overview 4 s after navigation still showed the shell's own "Starting dashboard. If this message remains, reload the page…" text, with its first filter fieldset disabled. Two requests failed, both blocked by DevTools; the record does not tell the preload and the import apart.
+
 ## Native detail refresh and return
 
 The overview and direct `/app/executions/{id}` links use the same native detail screen. The [P4.1c record](PROGRESS.md#p41c--overview-to-native-detail-integration--18-october-2026) owns local integration/field comparisons; [P4.2a](PROGRESS.md#p42a--executable-observations--22-october-2026) / [P4.2b](PROGRESS.md#p42b--child-observations--23-october-2026) own executable/package-call observations; [P4.3](PROGRESS.md#p43--searchable-events--24-october-2026) owns searchable events; [P4.4a](PROGRESS.md#p44a--parameters--24-october-2026) owns parameters. Property overrides are covered by [P4.4b](PROGRESS.md#p44b--property-overrides--24-october-2026); package history is covered by [P4.5](PROGRESS.md#p45--package-history--24-october-2026), with duration comparison in [P4.6b](PROGRESS.md#p46b--history-visualization--24-october-2026). The [P4.7 replay](FRONTEND_PARITY.md#p47c-local-integration) covers local workflows/bookmarks; remaining replacement and environment gaps stay explicit. Keep native observations separate from controlled failure/active/unknown fixtures.

@@ -9,11 +9,21 @@ import config from '../vite.config.js';
 test('production assets are present for Flask packaging', async () => {
   const output = new URL('../../dashboard/static/app/', import.meta.url);
   const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
-  const entry = manifest['src/main.js'];
-  assert.equal(entry.isEntry, true);
-  assert.ok(entry.css.length > 0);
-  for (const filename of [entry.file, ...entry.css, 'theme-init.js', 'favicon.svg']) {
-    await access(new URL(filename, output));
+  // One entry per shell template; their shared chunk carries the one stylesheet.
+  const entries = Object.entries(manifest).filter(([, chunk]) => chunk.isEntry).map(([key]) => key).toSorted();
+  assert.deepEqual(entries, ['src/entry-execution.js', 'src/entry-history.js', 'src/entry-overview.js']);
+  const closure = (key, files = new Set()) => {
+    const chunk = manifest[key];
+    files.add(chunk.file);
+    for (const sheet of chunk.css ?? []) files.add(sheet);
+    for (const next of chunk.imports ?? []) if (!files.has(manifest[next].file)) closure(next, files);
+    return files;
+  };
+  for (const key of entries) {
+    const files = [...closure(key)];
+    assert.deepEqual(files.filter(name => name.endsWith('.css')).map(name => name.replace(/-[\w-]+\.css$/, '.css')),
+      ['assets/styles.css'], key);
+    for (const filename of [...files, 'theme-init.js', 'favicon.svg']) await access(new URL(filename, output));
   }
   await assert.rejects(access(new URL('LICENSES.txt', output)), 'No third-party code ships, so no notice either');
 });
@@ -23,7 +33,11 @@ test('production targets Baseline 2025 browsers without a modulepreload polyfill
   assert.equal(config.build.modulePreload.polyfill, false);
   const output = new URL('../../dashboard/static/app/', import.meta.url);
   const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
-  assert.doesNotMatch(await readFile(new URL(manifest['src/main.js'].file, output), 'utf8'), /modulepreload/);
+  // The polyfill's distinctive part watches for preload links with a MutationObserver, which the app never uses;
+  // Vite's own preload helper for a future lazy chunk may still mention modulepreload, so that word is allowed.
+  for (const chunk of Object.values(manifest).filter(chunk => chunk.file.endsWith('.js'))) {
+    assert.doesNotMatch(await readFile(new URL(chunk.file, output), 'utf8'), /MutationObserver/, chunk.file);
+  }
   assert.doesNotMatch(await readFile(new URL('../src/main.js', import.meta.url), 'utf8'), /modulepreload-polyfill/);
 });
 

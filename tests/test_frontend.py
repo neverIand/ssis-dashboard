@@ -15,6 +15,7 @@ from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
 from dashboard import create_app
+from dashboard.frontend import SHELL_ENTRIES
 from dashboard.version import APP_VERSION
 from tests.fixtures import LegacyMonitorFixture
 
@@ -41,7 +42,7 @@ class FrontendShellTests(unittest.TestCase):
         self.output = self.static / 'app'
         (self.output / 'assets').mkdir(parents=True)
         self.entry = {'file': 'assets/main.js', 'isEntry': True, 'css': ['assets/main.css']}
-        self.manifest = {'src/main.js': self.entry}
+        self.manifest = self.entries(self.entry)
         self.manifest_path = self.output / 'manifest.json'
         self.write_manifest(self.manifest)
         (self.output / 'assets/main.js').write_text('// packaged entry', encoding='utf-8')
@@ -51,6 +52,11 @@ class FrontendShellTests(unittest.TestCase):
         self.app = create_app({'TESTING': True})
         self.app.static_folder = str(self.static)
         self.client = self.app.test_client()
+
+    @staticmethod
+    def entries(entry, **chunks):
+        # The same entry under every shell's key, unless a test names the shells' entries itself.
+        return {**{key: entry for key in SHELL_ENTRIES.values()}, **chunks}
 
     def write_manifest(self, manifest):
         self.manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
@@ -326,11 +332,10 @@ class FrontendShellTests(unittest.TestCase):
 
     def test_shared_chunks_load_their_styles_and_preload_once_even_with_cycles(self):
         shared = {'file': 'assets/shared.js', 'css': ['assets/main.css', 'assets/shared.css'],
-                  'imports': ['src/main.js']}
+                  'imports': ['src/entry-overview.js']}
         for filename in ['shared.js', 'shared.css']:
             (self.output / 'assets' / filename).write_text('/* shared */', encoding='utf-8')
-        self.write_manifest({'src/main.js': {**self.entry, 'imports': ['_shared', '_shared']},
-                             '_shared': shared})
+        self.write_manifest(self.entries({**self.entry, 'imports': ['_shared', '_shared']}, _shared=shared))
         response = self.client.get('/app/')
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
@@ -339,20 +344,59 @@ class FrontendShellTests(unittest.TestCase):
         self.assertEqual(html.count('rel="modulepreload" href="/static/app/assets/shared.js"'), 1)
         self.connect.assert_not_called()
 
+    def test_each_shell_loads_only_its_own_entry_and_a_missing_entry_affects_only_its_shell(self):
+        for name in ['overview.js', 'execution.js', 'history.js', 'shared.js']:
+            (self.output / 'assets' / name).write_text(f'// {name}', encoding='utf-8')
+        shared = {'file': 'assets/shared.js', 'css': ['assets/main.css']}
+        manifest = {key: {'file': f'assets/{key[10:-3]}.js', 'isEntry': True, 'imports': ['_shared']}
+                    for key in SHELL_ENTRIES.values()}
+        self.write_manifest({**manifest, '_shared': shared})
+        pages = {'/app/': 'overview.js', '/app/executions/17': 'execution.js', '/app/history': 'history.js'}
+        for path, own in pages.items():
+            with self.subTest(path=path):
+                html = self.client.get(path).get_data(as_text=True)
+                scripts = re.findall(r'<script type="module" src="/static/app/assets/([^"]+)">', html)
+                self.assertEqual(scripts, [own])
+                self.assertEqual(re.findall(r'rel="modulepreload" href="/static/app/assets/([^"]+)"', html), ['shared.js'])
+                self.assertIn('href="/static/app/assets/main.css"', html)
+        del manifest['src/entry-history.js']
+        self.write_manifest({**manifest, '_shared': shared})
+        self.assertEqual(self.client.get('/app/history').status_code, 503)
+        self.assertEqual(self.client.get('/app/').status_code, 200)
+        self.assertEqual(self.client.get('/app/executions/17').status_code, 200)
+        self.connect.assert_not_called()
+
+    def test_a_lazy_chunk_is_checked_but_neither_linked_nor_preloaded(self):
+        for name in ['lazy.js', 'lazy-dep.js', 'lazy.css']:
+            (self.output / 'assets' / name).write_text('/* lazy */', encoding='utf-8')
+        self.write_manifest(self.entries({**self.entry, 'dynamicImports': ['src/lazy.js', 'src/lazy.js']},
+                                         **{'src/lazy.js': {'file': 'assets/lazy.js', 'isDynamicEntry': True,
+                                                            'imports': ['_dep'], 'css': ['assets/lazy.css']},
+                                            '_dep': {'file': 'assets/lazy-dep.js', 'dynamicImports': ['src/lazy.js']}}))
+        for path in ['/app/', '/app/executions/17', '/app/history']:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                html = response.get_data(as_text=True)
+                self.assertNotIn('lazy', html)
+        self.connect.assert_not_called()
+
     def test_missing_or_malformed_builds_return_clear_safe_503_without_affecting_health(self):
         invalid_builds = [
             None, '{not json', '[]', '{}',
-            json.dumps({'src/main.js': []}),
-            json.dumps({'src/main.js': {**self.entry, 'isEntry': False}}),
-            json.dumps({'src/main.js': {**self.entry, 'file': 'assets/missing.js'}}),
-            json.dumps({'src/main.js': {**self.entry, 'css': ['assets/missing.css']}}),
-            json.dumps({'src/main.js': {**self.entry, 'css': 'assets/main.css'}}),
-            json.dumps({'src/main.js': {**self.entry, 'imports': ['missing-chunk']}}),
-            json.dumps({'src/main.js': {**self.entry, 'imports': [None]}}),
+            json.dumps(self.entries([])),
+            json.dumps(self.entries({**self.entry, 'isEntry': False})),
+            json.dumps(self.entries({**self.entry, 'file': 'assets/missing.js'})),
+            json.dumps(self.entries({**self.entry, 'css': ['assets/missing.css']})),
+            json.dumps(self.entries({**self.entry, 'css': 'assets/main.css'})),
+            json.dumps(self.entries({**self.entry, 'imports': ['missing-chunk']})),
+            json.dumps(self.entries({**self.entry, 'imports': [None]})),
+            json.dumps(self.entries({**self.entry, 'imports': [['_shared']]})),
+            json.dumps(self.entries({**self.entry, 'dynamicImports': [{'file': 'assets/lazy.js'}]})),
         ]
         for filename in ['../main.js', '/main.js', '//outside.invalid/app.js',
                          'https://outside.invalid/app.js', r'assets\main.js', None]:
-            invalid_builds.append(json.dumps({'src/main.js': {**self.entry, 'file': filename}}))
+            invalid_builds.append(json.dumps(self.entries({**self.entry, 'file': filename})))
         for manifest in invalid_builds:
             with self.subTest(manifest=manifest):
                 if manifest is None:
@@ -377,15 +421,20 @@ class FrontendShellTests(unittest.TestCase):
         (self.output / 'assets/image.svg').write_text('<svg/>', encoding='utf-8')
         entry = {key: value for key, value in self.entry.items() if key != 'css'}
         invalid_builds = {
-            'no css field': {'src/main.js': entry},
-            'empty css list': {'src/main.js': {**self.entry, 'css': []}},
-            'stylesheet as entry': {'src/main.js': {**self.entry, 'file': 'assets/main.css'}},
-            'script as stylesheet': {'src/main.js': {**self.entry, 'css': ['assets/main.js']}},
-            'image as stylesheet': {'src/main.js': {**self.entry, 'css': ['assets/image.svg']}},
-            'stylesheet as import': {'src/main.js': {**self.entry, 'imports': ['_style']},
-                                     '_style': {'file': 'assets/main.css'}},
-            'image as import': {'src/main.js': {**self.entry, 'imports': ['_image']},
-                                '_image': {'file': 'assets/image.svg'}},
+            'no css field': self.entries(entry),
+            'empty css list': self.entries({**self.entry, 'css': []}),
+            'stylesheet as entry': self.entries({**self.entry, 'file': 'assets/main.css'}),
+            'script as stylesheet': self.entries({**self.entry, 'css': ['assets/main.js']}),
+            'image as stylesheet': self.entries({**self.entry, 'css': ['assets/image.svg']}),
+            'stylesheet as import': self.entries({**self.entry, 'imports': ['_style']},
+                                                 _style={'file': 'assets/main.css'}),
+            'image as import': self.entries({**self.entry, 'imports': ['_image']}, _image={'file': 'assets/image.svg'}),
+            'stylesheet as lazy chunk': self.entries({**self.entry, 'dynamicImports': ['_lazy']},
+                                                     _lazy={'file': 'assets/main.css'}),
+            'image as lazy stylesheet': self.entries({**self.entry, 'dynamicImports': ['_lazy']},
+                                                     _lazy={'file': 'assets/shared.js', 'css': ['assets/image.svg']}),
+            'lazy chunk missing': self.entries({**self.entry, 'dynamicImports': ['_lazy']}),
+            'lazy imports not a list': self.entries({**self.entry, 'dynamicImports': '_lazy'}),
         }
         mounted = Client(DispatcherMiddleware(Flask('mount'), {'/ops/monitor': self.app}), Response)
         routes = ['/app/', '/app/executions/17', '/app/history']
@@ -399,8 +448,8 @@ class FrontendShellTests(unittest.TestCase):
                         html = response.get_data(as_text=True)
                         self.assertIn('Application unavailable', html)
                         self.assertNotIn('type="module"', html)
-        self.write_manifest({'src/main.js': {**entry, 'imports': ['_shared']},
-                             '_shared': {'file': 'assets/shared.js', 'css': ['assets/main.css']}})
+        self.write_manifest(self.entries({**entry, 'imports': ['_shared']},
+                                         _shared={'file': 'assets/shared.js', 'css': ['assets/main.css']}))
         for client, prefix in [(self.client, ''), (mounted, '/ops/monitor')]:
             for path in routes:
                 with self.subTest(build='stylesheet from an imported chunk', prefix=prefix, path=path):

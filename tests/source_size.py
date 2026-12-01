@@ -243,14 +243,69 @@ def authored_bytes(root=SOURCE_ROOT):
     return total
 
 
+def _gzip_size(path):
+    return len(gzip.compress(path.read_bytes(), compresslevel=9, mtime=0))
+
+
 def packaged_gzip_bytes(root=ASSET_ROOT):
     """Sum of per-file deterministic gzip-9 sizes (`mtime=0`) of all built JS/CSS."""
-    return sum(len(gzip.compress(path.read_bytes(), compresslevel=9, mtime=0)) for path in _sources(root))
+    return sum(_gzip_size(path) for path in _sources(root))
+
+
+def screen_closures(root=ASSET_ROOT):
+    """What each page loads first and what each later import() adds, from the build's manifest (per-file gzip-9).
+
+    Initial load, per Vite entry: the entry, its static imports, their CSS and `theme-init.js`.
+    Lazy, per page and dynamic import reachable from it: the files that import adds to the page's initial load
+    (the chunk, its static imports and their CSS, minus what the page already loaded). A nested import is
+    measured against the initial load only, which can only overstate it.
+
+    Returns ({entry key: bytes}, {'entry key -> dynamic key': bytes}).
+    """
+    import json
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+
+    def closure(key, files, keys):
+        if key in keys:
+            return
+        keys.add(key)
+        chunk = manifest[key]
+        files.update((chunk['file'], *chunk.get('css', ())))
+        for dependency in chunk.get('imports', ()):
+            closure(dependency, files, keys)
+
+    def size(files):
+        return sum(_gzip_size(root / name) for name in files)
+
+    theme = _gzip_size(root / 'theme-init.js')
+    initial, lazy = {}, {}
+    for entry, chunk in manifest.items():
+        if chunk.get('isEntry') is not True:
+            continue
+        files, keys = set(), set()
+        closure(entry, files, keys)
+        initial[entry] = theme + size(files)
+        pending, done = [name for key in keys for name in manifest[key].get('dynamicImports', ())], set()
+        while pending:
+            dynamic = pending.pop()
+            if dynamic in done:
+                continue
+            done.add(dynamic)
+            added, added_keys = set(), set()
+            closure(dynamic, added, added_keys)
+            lazy[f'{entry} -> {dynamic}'] = size(added - files)
+            pending.extend(name for key in added_keys for name in manifest[key].get('dynamicImports', ()))
+    return initial, lazy
 
 
 if __name__ == '__main__':
     print(f'Authored JS+CSS without comments: {authored_bytes():,} bytes')
     if _sources(ASSET_ROOT):
-        print(f'Packaged gzip-9 JS+CSS: {packaged_gzip_bytes():,} of 65,536 bytes')
+        initial, lazy = screen_closures()
+        for key, size in sorted(initial.items()):
+            print(f'Initial load of {key}: {size:,} of 65,536 bytes (packaged gzip-9, with theme-init.js)')
+        for key, size in sorted(lazy.items()):
+            print(f'Lazy chunk {key}: {size:,} of 32,768 bytes')
+        print(f'Packaged gzip-9 JS+CSS, all files: {packaged_gzip_bytes():,} bytes (reported)')
     else:
         print('Packaged JS/CSS is not built; run npm --prefix web run build')

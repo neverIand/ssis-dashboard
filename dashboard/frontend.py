@@ -18,14 +18,20 @@ NATIVE_CSP = (
 )
 # Static files are typed by extension, so the suffix decides whether a link can execute or style the page.
 SCRIPT_SUFFIXES = ('.js',)
+# Each shell loads only its own Vite entry (web/vite.config.js) and that entry's static closure.
+SHELL_ENTRIES = {
+    'app/index.html': 'src/entry-overview.js',
+    'app/execution.html': 'src/entry-execution.js',
+    'app/history.html': 'src/entry-history.js',
+}
 
 
-def _entry_assets():
+def _entry_assets(entry_key):
     root = Path(current_app.static_folder) / 'app'
     manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
     if not isinstance(manifest, dict):
         raise ValueError('Invalid build manifest')
-    styles, preloads, seen = [], [], set()
+    styles, preloads, seen, checked = [], [], set(), set()
 
     def asset(filename, suffixes):
         if not isinstance(filename, str) or not filename:
@@ -39,33 +45,55 @@ def _entry_assets():
             raise ValueError('Missing build asset')
         return url_for('static', filename=f'app/{filename}')
 
-    def visit(key):
+    def name(key):
+        # Checked before any set lookup: a list or object here must fail as a bad build, not a TypeError.
         if not isinstance(key, str):
             raise ValueError('Invalid chunk name')
-        if key in seen:
-            return
-        seen.add(key)
+        return key
+
+    def chunk_of(key):
         chunk = manifest[key]
         if not isinstance(chunk, dict):
             raise ValueError('Invalid build chunk')
-        script = asset(chunk['file'], SCRIPT_SUFFIXES)
-        css, imports = chunk.get('css', []), chunk.get('imports', [])
-        if not isinstance(css, list) or not isinstance(imports, list):
+        dependencies = [chunk.get(name, []) for name in ('css', 'imports', 'dynamicImports')]
+        if not all(isinstance(value, list) for value in dependencies):
             raise ValueError('Invalid chunk dependencies')
+        return chunk, *dependencies
+
+    def check(key):
+        # A chunk loaded later by import(): the same type and path rules, but it is neither linked nor preloaded.
+        if name(key) in checked:
+            return
+        checked.add(key)
+        chunk, css, imports, dynamic = chunk_of(key)
+        asset(chunk['file'], SCRIPT_SUFFIXES)
+        for filename in css:
+            asset(filename, ('.css',))
+        for dependency in [*imports, *dynamic]:
+            check(dependency)
+
+    def visit(key):
+        if name(key) in seen:
+            return None
+        seen.add(key)
+        chunk, css, imports, dynamic = chunk_of(key)
+        script = asset(chunk['file'], SCRIPT_SUFFIXES)
         for filename in css:
             stylesheet = asset(filename, ('.css',))
             if stylesheet not in styles:
                 styles.append(stylesheet)
         for dependency in imports:
             visit(dependency)
-        if key != 'src/main.js':
+        for dependency in dynamic:
+            check(dependency)
+        if key != entry_key:
             preloads.append(script)
         return script
 
-    entry = manifest['src/main.js']
+    entry = manifest[name(entry_key)]
     if not isinstance(entry, dict) or entry.get('isEntry') is not True:
         raise ValueError('Missing build entry')
-    script = visit('src/main.js')
+    script = visit(entry_key)
     if not styles:
         raise ValueError('Missing build stylesheet')
     return {'script': script, 'styles': styles, 'preloads': preloads,
@@ -74,7 +102,7 @@ def _entry_assets():
 
 def _shell(template, **config):
     try:
-        assets = _entry_assets()
+        assets = _entry_assets(SHELL_ENTRIES[template])
     except (OSError, ValueError, KeyError):
         log_event('frontend_assets_unavailable', level=logging.ERROR, request_id=request_id())
         response = make_response(render_template(

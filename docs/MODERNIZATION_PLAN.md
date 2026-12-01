@@ -20,7 +20,7 @@ Keep Python, Flask, pyodbc and useful checked-in SQL. Serve a read-only API and 
 | `ssis.py`, `views.py`, `filters.py`, `processors.py`, `validation.py`, legacy templates | Retained legacy presentation adapter |
 | `legacy_navigation.py` | Opt-in translation of legacy bookmarks to native pages, without catalog reads |
 | `web/` and `dashboard/static/app/` | Browser source/build inputs and ignored generated assets included in prepared deliveries |
-| `web/src/main.js`, `app.js`, `overview-screen.js`, `detail-screen.js`, `history-screen.js` | Dispatch the screen and report startup errors. Dispose the screen and info tips on `pagehide` and reload on a persisted `pageshow`. Each screen module assembles its view. |
+| `web/src/entry-*.js`, `main.js`, `app.js`, `overview-screen.js`, `detail-screen.js`, `history-screen.js` | One build entry per page names its screen; `main.js` starts it. Dispatch the screen and report startup errors. Dispose the screen and info tips on `pagehide` and reload on a persisted `pageshow`. Each screen module assembles its view. |
 | `web/src/api.js`, `bootstrap.js`, `display.js`, `ui.js`, `theme-init.js`, `loading-space.js` | Same-origin requests, one retry rule and safe errors; metadata startup lifetime; typed display without changing wire values; shared controls, the pre-paint theme and reserved loading space |
 | `web/src/selection.js`, `filters.js`, `table-order.js` | Exact selection validation, immediate folder/project/package scope and draft/applied filters; table order, popovers, history and teardown |
 | `web/src/catalog-search.js`, `navigation.js` | Cancellable search across bounded catalog pages, navigation DTO checks and explicit continuation/retry |

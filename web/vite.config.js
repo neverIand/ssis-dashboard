@@ -4,7 +4,6 @@ import { defineConfig, minifySync } from 'vite';
 
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
-  input: fileURLToPath(new URL('src/main.js', import.meta.url)),
   // Keep generated imports relative to their asset, including under a URL prefix.
   base: './',
   publicDir: false,
@@ -39,12 +38,22 @@ export default defineConfig({
   },
   build: {
     // Baseline 2025: the last 2025 releases support every feature that was Baseline by the end of 2025.
-    // The single entry needs no modulepreload polyfill, so the bundle ships no third-party code.
+    // Baseline 2025 browsers support modulepreload, so no polyfill ships and the bundle has no third-party code.
     target: ['chrome143', 'edge143', 'firefox146', 'safari26.2', 'ios26.2'],
     modulePreload: { polyfill: false },
     // Only this dedicated generated directory is emptied by a build.
     outDir: fileURLToPath(new URL('../dashboard/static/app/', import.meta.url)),
     emptyOutDir: true,
     manifest: 'manifest.json',
+    rolldownOptions: {
+      // One entry per shell template (dashboard/frontend.py names them); shared modules become shared chunks.
+      input: Object.fromEntries(['overview', 'execution', 'history'].map(page =>
+        [page, fileURLToPath(new URL(`src/entry-${page}.js`, import.meta.url))])),
+      output: {
+        // The one stylesheet keeps its name instead of taking the name of the chunk that imports it.
+        assetFileNames: asset => asset.names?.some(name => name.endsWith('.css')) ? 'assets/styles-[hash][extname]'
+          : 'assets/[name]-[hash][extname]',
+      },
+    },
   },
 });
