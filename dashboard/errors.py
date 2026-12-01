@@ -125,8 +125,12 @@ def _database_error(error):
     )
     if _propagate_errors():
         raise
-    # Driver not installed or not loadable; catalog object missing (wrong database).
-    return _error_response(status, configuration=state in ('IM002', 'IM003', '42S02'))
+    # None of these passes by itself, so clients must not retry them: the driver is not installed or not
+    # loadable; a catalog object is missing (wrong database); or, once connected, the server refused a
+    # statement (42000), which covers a missing permission and SQL it does not accept, at any stage. A
+    # database that cannot be opened at connect (missing, offline or restoring) gave 28000 locally and
+    # stays a retried 503.
+    return _error_response(status, configuration=state in ('IM002', 'IM003', '42S02', '42000'))
 
 
 def _unexpected_error(error):

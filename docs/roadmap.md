@@ -26,7 +26,7 @@ The [task queue](PROGRESS.md#next-actions) owns checkbox status, bounded submile
 
 On 1 December 2026 the user set the work before Phase 5:
 
-1. **Open items:** the rest of R-08 (permission errors are still retried), the retained-document checkpoint code (Q2) and Fetch Metadata for API routes (Q7, N-11). Q2 and Q7 are decisions for the user.
+1. **Open items:** the rest of R-08 (permission errors were retried), the retained-document checkpoint code (Q2) and Fetch Metadata for API routes (Q7, N-11). The user chose the recommended options on 1 December; progress is in [Next action 44](PROGRESS.md#next-actions).
 2. **Load baseline:** measure per-screen load (bytes, requests, timings; cold and warm cache) on a local machine before splitting, so the same run can be repeated after it.
 3. **Code splitting:** split the bundle and set the split budget rule ([acceptance budgets](#acceptance-budgets)) before live-update client code lands.
 4. **Documentation compaction:** reduce completed Progress entries to receipts again, fix stale statements, and shorten the usage guide to what the screens do not already show.

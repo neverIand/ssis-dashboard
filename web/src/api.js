@@ -24,7 +24,8 @@ export class ApiError extends Error {
       503: 'The service is unavailable. Try again.',
       504: 'The service did not respond in time. Try again.',
     };
-    super(code === 'database_configuration' ? 'The server database connection is not configured correctly. Contact the administrator.'
+    super(code === 'database_configuration'
+      ? 'The server database connection or permissions are not configured correctly. Contact the administrator.'
       : messages[kind] ?? httpMessages[status] ?? 'The request failed. Try again.');
     this.name = 'ApiError';
     Object.assign(this, { kind, status, requestId: safeRequestId(requestId), code });

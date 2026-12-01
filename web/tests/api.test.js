@@ -141,7 +141,7 @@ test('one retry rule: outages and overload are transient; denial, bad input and 
   for (const error of [http(400, 'invalid_input'), http(401), http(403, 'forbidden'), http(404, 'not_found'),
     http(503, 'database_configuration'), http(500, 'database_configuration'), new ApiError('invalid_response'),
     new ApiError('invalid_metadata')]) assert.equal(transient(error), false, `${error.kind} ${error.status} ${error.code}`);
-  assert.match(http(503, 'database_configuration').message, /not configured correctly/);
+  assert.match(http(503, 'database_configuration').message, /connection or permissions are not configured correctly/);
   assert.match(http(503, 'database_unavailable').message, /Try again/);
 });
 

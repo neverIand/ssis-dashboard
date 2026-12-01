@@ -17,6 +17,19 @@ Updated 20 November 2026. Development base: `dev-next`. [Roadmap](roadmap.md) ow
 
 ## Next actions
 
+- [ ] **44. Work before the SSE phase, 1 December.** The user's handover of 1 December, in the [roadmap order](roadmap.md#next-priorities). Claude reproduced R-08 and surveyed Q2, Q7 and code splitting with a local load baseline. The user then chose every recommended option ("Yes, all recommended"). Brief: `.local/reports/reviews/20261201-pre-sse-decisions/decisions.md`.
+
+  | Item | Decision | Status |
+  | --- | --- | --- |
+  | R-08 | A query-time `42000` (a missing permission, or SQL the server refuses) becomes the non-retried `database_configuration` (status 500). Only the SQLSTATE is read, so every `42000` is not retried, and the pages clear the previous data. A database that cannot be opened at connect (missing, OFFLINE or RESTORING) gave `28000` locally and stays a retried 503 (`.local/reports/backend/20261201-r08-sqlstate/`) | Implemented; Codex accepted (below). NOT RUN: a login without SSISDB access, a real reader identity serving the API (office), the offline-after-connect race through the API |
+  | Q7, N-11 | `/api/v1`, `/healthz` and `/readyz` accept only `Sec-Fetch-Site` `same-origin`, `none` or no header; `cross-site`, `same-site` and any other value get 403 in every mode, including top-level navigation. Pages keep their rule; the stream keeps its stricter one | Implemented; Codex accepted (below) |
+  | Q2 | Remove the retained-document checkpoint data; keep the `pagehide` dispose and a fresh restart on a persisted `pageshow` | Next |
+  | Load baseline | Per-screen cold/warm loads, navigation, per-module sizes, import graph and coverage on the packaged build (`.local/reports/frontend/20261201-load-baseline/`; tools `.local/tools/load-baseline/`) | Done locally |
+  | Code splitting | Three Vite entries, one per shell, default chunking, no lazy chunks yet; packaged ceiling 64 KiB per screen's initial closure (entry, static imports, CSS, `theme-init.js`) and 32 KiB per lazy chunk, total reported only; one `styles.css`; manifest rules extended per entry; lazy-chunk failure states and keeping the previous build's files when the first lazy chunk lands | After Q2; then the baseline is repeated |
+  | Documentation compaction | Handover section 5; the usage cut list is shown to the user before anything is deleted | Last |
+
+  Validation so far (R-08 and Q7): Python 578 with the native SQL suites against the local SSISDB; Node 689; build; docs check. Across the Python suite, reverting the mapping fails 16 checks and reverting the Fetch Metadata rule 323 (322 subtests and one zero-query assertion). In the in-app browser the native Overview loads all four reads under the new rule; `curl` to `/api/v1/meta` with `same-site` or `cross-site` gets 403 and the shell 200. Packaged gzip 58,264 → 58,273 of 65,536. Codex gpt-6.2-sol at max effort reviewed R-08 and Q7 together and accepted in round 2. Round 1 had two P3s: policy tests that needed a local build, and the `/readyz` wording. It also had three P4s: the stream's exception in the contract, test gaps, and the counts and roadmap. Round 2 had three P4s: the policy comment, `/readyz` HEAD/OPTIONS and the database boundary in the test, and the count unit. All are fixed. Reviews: `.local/reports/reviews/20261201-r08-q7-sol/`.
+
 - [x] **43. CSS tidy, 30 November.** The first `/css-tidy` run, on `5a96abf`. Survey: `.local/reports/frontend/20261130-css-tidy/survey.md`. The user chose all three no-visible-change batches ("A: restated declarations, B: area order, C: nest table columns"):
   - A: dropped `th { padding-block }` and `.summary-card strong { margin-top: 0 }`. The survey's third candidate, the Events/Executables/Children cell padding, is not a restatement: the browser comparison showed it outranks `.empty-state` on those tables' empty cells (6 px against 12 px). It stays, with a comment and a test.
   - B: the status mapping follows the tokens, `color-scheme` sits with the plain `:root` declarations, and `.check-label` margin sits beside its group.
@@ -237,12 +250,12 @@ Updated 20 November 2026. Development base: `dev-next`. [Roadmap](roadmap.md) ow
 
 The 4 November queue, the UX review batches inserted into it and the fixes for the two full-project reviews are complete locally; their receipts follow. Open items wait for the user:
 
-- **Decisions:** a loopback-only P5.2 stream prototype; one estimate SQL shape or four (D2, R-15); stabilising the local SQL Server for measurements (D7, R-05); keeping the retained-document checkpoint code (Q2, see CACHE-01 below); Fetch Metadata tightening for API routes (Q7, N-11); keeping full-project reviews independent of memory notes (Q9); what a NULL executable result means (UX review D5, 5 November). The two review reports hold the options: `.local/reports/reviews/20261109-full-review-claude-opus-5-5/decisions.md` and `.local/reports/reviews/20261110-full-review-claude-fable-5-2/decisions.md`.
+- **Decisions:** a loopback-only P5.2 stream prototype; one estimate SQL shape or four (D2, R-15); stabilising the local SQL Server for measurements (D7, R-05); keeping full-project reviews independent of memory notes (Q9); what a NULL executable result means (UX review D5, 5 November). The two review reports hold the options: `.local/reports/reviews/20261109-full-review-claude-opus-5-5/decisions.md` and `.local/reports/reviews/20261110-full-review-claude-fable-5-2/decisions.md`.
 - **Held by the user:** N-10 (status line as a live region) until a screen reader is available.
 - **Later requests (user, 18 and 25 November):** a lightweight chart library (on hold, see Next action 34, J5); a CSS improvement pass (Next action 40); code splitting, after a considered decision on the frontend bundle size; an accessibility batch that handles high-contrast colours, a screen-reader announcement of refresh progress and the other complicated accessibility checks together. The Overview paging time (Next action 24, batch E) stays deferred.
 - **Later, from the 19 November review (batch D round 2):** the browser's display formatter and the end-date cap still fail at the very ends of the wire calendar (a Tokyo timestamp in year 10000 local makes a valid list response invalid; an inclusive end of 31 December 9999 in Tokyo is rejected although its UTC bound fits). Both predate batch D and arise only for windows deliberately selected at the ends of the wire calendar, including windows with no executions.
 - **Later improvements (user, 16 November):** from the Baseline 2025 survey (contract task `20261116-baseline-2025`). R1-F004 (shallow CSS nesting for the chart rules) is done with Next action 40. R1-F003: `dvh`/`svh` for the 70/50/60/75vh height caps of pickers and expanded values; verify on real mobile Safari/Chrome with the address bar shown and hidden, since headless widths cannot close it.
-- **Needs the office environment:** the rest of R-08 (permission-denied login, offline or restoring database) and the volume and reader checks listed under [remaining acceptance](#remaining-acceptance).
+- **Needs the office environment:** the real-reader part of R-08 (a Windows reader identity serving the API) and the volume and reader checks listed under [remaining acceptance](#remaining-acceptance).
 
 - [x] **22. Documentation compaction: complete locally, 15 November.** User decision D3 option A, with R-21 and R-22. Documents 535 KB → 410 KB (Progress 95 → 40 KB, API acceptance 124 → 60 KB). The full text stays at `6180174`.
 
@@ -556,7 +569,7 @@ Disposition as of 26 November (R = 9 November, N = 10 November). Each fix was re
 | R-07 | Fixed, `f56df01` (a repeated execution ID fails safely) and `3648ad4` (the calculated-sort logging lookup) |
 | R-02 | Fixed, `3771a1c` |
 | R-09 | Fixed, `3edda46` |
-| R-08 | Partly fixed, `3edda46`: a missing driver or object (IM002, IM003, 42S02) is a configuration error. Open: permission errors are not distinguished (42000 is still retried), and a permission-denied login was not run |
+| R-08 | Fixed, `3edda46` (a missing driver or object: IM002, IM003, 42S02) and Next action 44 (a 42000 is not retried; a database that cannot be opened at connect stays a retried 503). A login without SSISDB access and the office real-reader run stay NOT RUN |
 | R-12, R-16, R-17, N-05, N-06, N-12 | Fixed, `c0d3dc0` |
 | R-04, N-03 | Fixed, `a44ef35` (four hints) and `6fd1b6f` (the two page-selection hints, the user's decision): the six hints the review proposed are removed; the four event-aggregation hints remain |
 | R-03, N-04 | Fixed, `34bfe8e` (decision D4, option A) |
@@ -570,7 +583,7 @@ Disposition as of 26 November (R = 9 November, N = 10 November). Each fix was re
 | R-06, R-13 | Fixed with Next action 37 (decision D1/Q1, option A, 25 November) |
 | R-14 | Open: at cutover (the native event-kind tuple and the two legacy links); Next action 37 left it out |
 | R-15 | Open: four estimate SQL implementations (D2); the review recommends keeping them for now |
-| N-11 | Open: Fetch Metadata tightening for API routes (Q7) |
+| N-11 | Fixed with Next action 44 (decision Q7, option A, 1 December) |
 | R-05 | Open: plan eviction on the local instance, an environment question first (D7) |
 | R-20 | No dedicated task: fold into the next change of the affected tests |
 | N-07, N-09 | Fixed with Next action 40 (parsed stylesheet lookups; duplicates merged) |

@@ -185,7 +185,7 @@ Events enter a bounded log with increasing sequence numbers. Subscribers hold a 
    - **Success and errors:** success is `text/event-stream` with the frames of item 1. Errors are returned before any frame in the existing JSON envelope; capacity has its own 503 code, distinct from `database_unavailable`. Responses keep `Cache-Control: no-store` and the request ID.
    - **Flag:** the stream has its own flag, which requires `CHANGE_DETECTION_ENABLED`; `/meta` reports it, which changes the capabilities schema. With the flag off the client polls and never opens a stream.
    - **Request handling:** the view finishes the Host, Fetch Metadata, capability, cursor and slot checks before the response starts, and copies what it needs from the request. HEAD and OPTIONS run the checks without taking a slot.
-   - **Admission:** a browser request needs `Sec-Fetch-Site: same-origin`; the same-site and navigation exceptions of `/api/v1` do not apply, because different ports on one host are same-site but not same-origin. Requests without Fetch Metadata are admitted as for `/api/v1` and count against the same cap. Whether the other API routes tighten likewise stays Q7 in [Progress](PROGRESS.md#next-actions). A shared deployment also needs concurrency and connection-rate limits per authorized principal or scope.
+   - **Admission:** the peer must be loopback (otherwise 404), and a browser request needs `Sec-Fetch-Site: same-origin`. The rest of `/api/v1` also refuses `same-site` and `cross-site` in every mode (different ports on one host are same-site but not same-origin) but accepts `none`; the stream refuses `none` too. Requests without Fetch Metadata are admitted as for `/api/v1` and count against the same cap. A shared deployment also needs concurrency and connection-rate limits per authorized principal or scope.
 5. **Authorization scope.** One detector serves one SQL identity; in the current mode that is the process's configured identity, so notifications cover only executions that identity could see when the change was detected, and every refetch applies current visibility. The stream carries no event text or values, so the events/values capabilities do not gate it. One shared SQL identity cannot give users different SQL rights; endpoint authorization can still narrow who may subscribe. If a hosting design introduces endpoint authorization or delegated identity:
    - detectors are keyed by approved SQL scope rather than by browser user;
    - a subscriber's scope is resolved when the stream opens and rechecked at each reconnect;
@@ -205,8 +205,7 @@ Open decisions for the user:
 - whether to allow a loopback-only, default-off stream prototype while hosting is on hold (the roadmap currently keeps SSE transport under the hold);
 - the budget values in items 3 and 7, which need that prototype's measurements, together with the roadmap's detector load and latency, queue and replay, and stream-versus-API concurrency budgets;
 - how a browser with several tabs shares connections (item 3), after the prototype;
-- whether frames may name execution IDs on a given catalog (item 2; anonymous until decided);
-- Fetch Metadata for the other API routes (Q7), in [Progress](PROGRESS.md#next-actions).
+- whether frames may name execution IDs on a given catalog (item 2; anonymous until decided).
 
 The hosting permission policy decides the acceptable revocation delay (item 2). Topology, identity and the proxy remain hosting decisions. SSE as the first transport is decided by the roadmap.
 

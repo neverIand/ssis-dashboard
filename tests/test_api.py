@@ -282,6 +282,11 @@ class APIHTTPTests(unittest.TestCase):
                 with self.subTest(kind=kind):
                     response = self.client.get('/api/v1/_failure/' + kind)
                     self.assert_response(response, 'Problem', status)
+                    # A query-time denial (42000) will not pass by itself; a conversion failure stays internal.
+                    if kind in ('permission', 'driver'):
+                        self.assertEqual(response.json['code'], 'database_configuration')
+                    elif kind in ('conversion', 'unexpected', 'nonfinite'):
+                        self.assertEqual(response.json['code'], 'internal_error')
                     if status == 401:
                         self.assertIn('Basic', response.headers['WWW-Authenticate'])
         self.assertNotIn('private-canary', '\n'.join(logged.output))

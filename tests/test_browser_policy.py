@@ -53,7 +53,8 @@ class BrowserPolicyTests(unittest.TestCase):
         self.monitor.assert_not_called()
 
     def test_cross_site_top_level_navigation_still_opens_pages(self):
-        for path in ('/api/v1/meta', '/', '/execution/42'):
+        # Native shells share this rule; their 200 needs a build, so the legacy pages stand in here.
+        for path in ('/', '/execution/42'):
             for method in ('GET', 'HEAD'):
                 with self.subTest(path=path, method=method):
                     response = self.client.open(path, method=method, headers=cross_site('navigate', 'document'))
@@ -61,17 +62,45 @@ class BrowserPolicyTests(unittest.TestCase):
                     self.assert_isolated(response)
                     response.close()
 
-    def test_same_origin_same_site_direct_and_tool_requests_are_allowed(self):
+    def test_api_and_health_routes_refuse_other_sites_and_ports_in_every_mode_before_any_query(self):
+        for site in ('cross-site', 'same-site', 'Same-Origin', 'future-value', ''):
+            for mode, dest in (('navigate', 'document'), ('cors', 'empty'), ('no-cors', 'image'),
+                               ('navigate', 'iframe'), ('no-cors', 'script')):
+                for path in ('/api/v1/meta', '/api/v1/folders', '/api/v1/executions/42', '/healthz', '/readyz'):
+                    for method in ('GET', 'HEAD', 'OPTIONS'):
+                        headers = {**LOCAL, 'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': dest}
+                        with self.subTest(site=site, mode=mode, dest=dest, path=path, method=method):
+                            response = self.client.open(path, method=method, headers=headers)
+                            self.assertEqual(response.status_code, 403)
+                            self.assert_isolated(response)
+                            if method == 'GET' and path != '/readyz':
+                                self.assertEqual(response.json['code'], 'forbidden')
+                            response.close()
+        self.connect.assert_not_called()
+
+    def test_same_origin_direct_and_tool_requests_are_allowed_and_same_site_opens_pages(self):
         for site in ('same-origin', 'same-site', 'none', None):
-            for mode, dest in (('cors', 'empty'), ('no-cors', 'image'), ('navigate', 'iframe')):
+            for mode, dest in (('cors', 'empty'), ('no-cors', 'image'), ('navigate', 'iframe'), ('navigate', 'document')):
                 headers = {**LOCAL, 'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': dest}
                 if site is not None:
                     headers['Sec-Fetch-Site'] = site
-                for path in ('/api/v1/meta', '/', '/static/css/main.css'):
-                    with self.subTest(site=site, mode=mode, dest=dest, path=path):
-                        response = self.client.get(path, headers=headers)
-                        self.assertEqual(response.status_code, 200)
-                        response.close()
+                for path in ('/api/v1/meta', '/healthz', '/readyz', '/', '/static/css/main.css'):
+                    api = path.startswith('/api/') or path in ('/healthz', '/readyz')
+                    # /readyz passes the policy and reaches the database, which these tests replace with a failure.
+                    allowed = 500 if path == '/readyz' else 200
+                    for method in ('GET', 'HEAD', 'OPTIONS'):
+                        with self.subTest(site=site, mode=mode, dest=dest, path=path, method=method):
+                            before = self.connect.call_count
+                            response = self.client.open(path, method=method, headers=headers)
+                            refused = api and site == 'same-site'
+                            if method == 'GET':
+                                self.assertEqual(response.status_code, 403 if refused else allowed)
+                            else:
+                                self.assertEqual(response.status_code == 403, refused)
+                            # Only readiness GET (and HEAD, served by the GET view) reaches the database once past the policy.
+                            self.assertEqual(self.connect.call_count - before,
+                                             int(path == '/readyz' and method in ('GET', 'HEAD') and not refused))
+                            response.close()
 
     def test_route_host_and_method_errors_keep_their_status_for_cross_site_requests(self):
         headers = cross_site('cors', 'empty')

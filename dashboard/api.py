@@ -128,9 +128,9 @@ def problem_response(status, *, response=None, cursor_error=None, configuration=
         code = cursor_error
         detail = 'The paging cursor is invalid or expired. Start a new first page.'
     if configuration and status >= 500:
-        # A missing driver or catalog will not fix itself: clients must not retry it as an outage.
+        # A missing driver, catalog or permission will not fix itself: clients must not retry it as an outage.
         code = 'database_configuration'
-        detail = 'The monitoring database connection is not configured correctly. Check the server configuration.'
+        detail = 'The monitoring database connection or permissions are not configured correctly. Check the server configuration.'
     if capacity and status == 503:
         # Change-stream prototype (P5.2): every stream slot is in use; the database may be fine.
         code = 'stream_capacity'

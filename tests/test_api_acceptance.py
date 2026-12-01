@@ -115,7 +115,8 @@ class APIAcceptanceTests(unittest.TestCase):
         self.assertNotIn('private-', '\n'.join(logged.output))
 
     def test_every_database_resource_maps_safe_failures_and_health_stays_independent(self):
-        for sqlstate, status in (('08001',503), ('HYT00',504), ('42000',500)):
+        for sqlstate, status, code in (('08001',503,'database_unavailable'), ('HYT00',504,'database_timeout'),
+                                       ('42000',500,'database_configuration')):
             self.connect.reset_mock()
             self.connect.side_effect = pyodbc.Error(sqlstate, 'private-diagnostic-canary')
             with self.assertLogs(self.app.logger, level='INFO') as logged:
@@ -126,6 +127,8 @@ class APIAcceptanceTests(unittest.TestCase):
                         independent = template in NO_DATABASE
                         response = self.client.get(path, query_string=values, headers=CLAIMED_IDENTITY)
                         self.verify(response, schema if independent else 'Problem', 200 if independent else status)
+                        if not independent:
+                            self.assertEqual(response.json['code'], code)
                         self.assertEqual(self.connect.call_count-before, 0 if independent else 1)
             records = [json.loads(item.getMessage()) for item in logged.records]
             completed = [item for item in records if item['event']=='request_completed']

@@ -241,13 +241,15 @@ class HttpErrorTests(unittest.TestCase):
         self.assertTrue(callable(resource_response))
         for state, status, code in (('IM002', 503, 'database_configuration'), ('IM003', 503, 'database_configuration'),
                                     ('42S02', 500, 'database_configuration'), ('08001', 503, 'database_unavailable'),
-                                    ('28000', 503, 'database_unavailable'), ('42000', 500, 'internal_error'),
+                                    ('28000', 503, 'database_unavailable'), ('42000', 500, 'database_configuration'),
+                                    ('08004', 503, 'database_unavailable'), ('22003', 500, 'internal_error'),
                                     ('HYT00', 504, 'database_timeout')):
             with self.subTest(state=state):
                 states['state'] = state
                 response = self.client.get('/api/v1/_configuration')
                 self.assertEqual((response.status_code, response.json['code'], response.json['status']), (status, code, status))
-                self.assertEqual('configured' in response.json['detail'], code == 'database_configuration')
+                self.assertEqual('connection or permissions are not configured' in response.json['detail'],
+                                 code == 'database_configuration')
                 self.assertNotIn('secret', response.get_data(as_text=True))
                 # Legacy pages keep their status and wording.
                 self.assertEqual(self.client.get('/synthetic-configuration').status_code, status)
