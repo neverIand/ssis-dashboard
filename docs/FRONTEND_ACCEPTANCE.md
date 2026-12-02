@@ -9,7 +9,7 @@ Use `PASS` only for the exact condition observed, `FAIL` for a behavior mismatch
 Use the [office receipts](PROGRESS.md#remaining-browser-acceptance) for completed checks. Current office environment (1 December 2026, report `539421d`): Windows 11 Enterprise 25H2, Python 3.14, Chrome 158 and Edge 158, creation range 2026-01-01 to today, SQL Server 2022 (Windows build 20348) and SQL Server 2016 (works, with no support requirement).
 
 - Steps 1–3: the full Windows 11 walkthrough is NOT RUN. Run the VIS-02/VIS-03 delay and denial subcases when their fixtures are available.
-- Step 4 and L1: confirm the current-page change highlight (O10), live estimate, a status change during a read (N-01), elapsed time on a later page (R-01), and the History × buttons.
+- Step 4: confirm the current-page change highlight (O10), live estimate, a status change during a read (N-01) and elapsed time on a later page (R-01).
 - Step 5: CACHE-01 with `pageshow.persisted: true` followed by a reload is NOT RUN. The shells are served `no-store`.
 - Step 6: high-contrast follow-up, reduced motion and screen-reader checks are held for one accessibility batch.
 

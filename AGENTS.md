@@ -17,3 +17,5 @@ For SQL changes, validate database work as well as response size and wall-clock 
 For a full-project review by a newly released model, follow `docs/PROJECT_REVIEW.md`. Run it only when the user asks; in Claude Code, `/full-review` starts it.
 
 For a stylesheet tidy with no visible change, `/css-tidy` (`.claude/skills/css-tidy/`) runs the survey, parsed-rule tests, browser computed-style comparison and review. Run it only when the user asks.
+
+To clean up the ignored `.local` folder, `/local-tidy` (`.claude/skills/local-tidy/`) inventories it, keeps still-referenced evidence, archives finished tmp runs with a verified manifest and deletes them through `organize-local.py`. Run it only when the user asks.
