@@ -17,6 +17,20 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
 ## Next actions
 
+- [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):
+
+  | Question | Decision or status |
+  | --- | --- |
+  | How tabs share browser connections | **One leader tab per browser** holds the stream and shares it with the other tabs. The mechanism (`Web Locks`, `BroadcastChannel`, handover, shared connection state) and the item 7 points it must settle are a proposal in the plan |
+  | Budgets (plan items 3 and 7, roadmap stream budgets) | A draft table awaits the user's approval: `.local/reports/reviews/20261202-p52-decisions/budget-draft.md` |
+  | Naming execution IDs in frames | **Anonymous for now**. An in-depth comparison of anonymous and named frames comes later |
+
+  Still open for the user:
+  - approve or change the budget draft;
+  - from the handover's section 6 entry conditions, acknowledge the hosting hold (streams only on the loopback development server, default off, never from `wsgi.py`);
+  - optionally, a full-project review;
+  - two office questions: what "(L1/L2)" on the 1 December running-execution line means, and whether Back from an execution detail reloaded the page.
+
 - [x] **44. Work before the SSE phase, 1–2 December.** The user chose the recommended options in the 1 December handover ([roadmap order](roadmap.md#next-priorities)). Decision brief and review: `.local/reports/reviews/20261201-pre-sse-decisions/`.
 
   | Item | Outcome and validation |
@@ -40,7 +54,7 @@ Open items and decisions:
 - **Charts (J5/L3):** a lightweight library with interactive legends is on hold. Axis design and selecting narrow bars on long ranges remain open. Any candidate that needs a lazy chunk also needs its load/failure behavior and previous-build asset retention.
 - **Accessibility (K8, N-10):** high-contrast colours, reduced motion and screen-reader checks, including a live status line and refresh-progress announcements, wait for the accessibility batch. N-10 needs a screen reader.
 - **Full-review decisions:** R-14 waits for cutover (native event-kind tuple and two legacy links). D2/R-15 leaves the choice between one estimate SQL shape and four open. D7/R-05 leaves local SQL Server stability and the plan-eviction hypothesis open. Q9 covers independence from memory notes, and UX D5 covers the meaning of a NULL executable result. Decision records: `.local/reports/reviews/20261109-full-review-claude-opus-5-5/decisions.md` and `.local/reports/reviews/20261110-full-review-claude-fable-5-2/decisions.md`.
-- **SSE follow-ups (P5.2):** wire Overview, detail and History, the `/meta` flag and OpenAPI entry. Decide browser connection sharing, measured budgets, authorization expiry and whether frames may name IDs (anonymous for now). Automatic `EventSource` reconnect after a normal end and slow-client resource reclamation remain unverified. Waitress, proxy and production checks stay under the hosting gate. [Design](MODERNIZATION_PLAN.md#production-live-updates).
+- **SSE follow-ups (P5.2):** wire Overview, detail and History, the `/meta` flag and OpenAPI entry. Browser connection sharing is decided (one leader tab, Next action 45). Still open: measured budgets (a draft awaits approval), authorization expiry, and whether frames may name IDs (anonymous for now, a comparison later). Automatic `EventSource` reconnect after a normal end and slow-client resource reclamation remain unverified. Waitress, proxy and production checks stay under the hosting gate. [Design](MODERNIZATION_PLAN.md#production-live-updates).
 - **Browser follow-ups:** native-popover advisory F003 (Done after a lone timeline click can focus `<body>` instead of the Status trigger). At the wire calendar's extremes, a Tokyo timestamp in local year 10000 can invalidate a valid list response, and an inclusive Tokyo end date of 31 December 9999 is rejected even when its UTC bound fits (Next action 30). Baseline advisory R1-F003 defers `dvh`/`svh` for the 70/50/60/75vh caps until real mobile Safari/Chrome checks with the address bar shown and hidden.
 - **Source-size survey follow-ups:** revisit the remaining table/popover CSS and reader/paging/lifecycle candidates when those areas change (C5–C7, J2–J14 and D2 in the 17 November survey, with later CSS passes and helper changes already covering some candidates). Evidence: `.local/reports/frontend/20261117-size-survey/survey-report.md`.
 - **Needs the office environment:** the R-08 Windows reader serving the API, office validation of pinned pyodbc 5.5.0, and the volume/reader checks under [remaining acceptance](#remaining-acceptance).

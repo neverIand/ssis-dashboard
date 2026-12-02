@@ -180,7 +180,7 @@ Events enter a bounded log with increasing sequence numbers. Subscribers hold a 
    - **Health on a stream:** `read()` does not return when a poll finds nothing or health changes, and while a detector stops it returns empty batches at once. The stream therefore opens with `read(after, 0)`, then calls `read()` with the shortest of the heartbeat interval, the remaining lifetime and the time left before a known authorization expiry as its timeout. It applies the frame table at each return and checks both deadlines again before sending; a stopping detector ends the stream.
    - **Slow clients:** a stream ends, with `retry`, before its output reaches the server's output-buffer limit. That bounds the bytes buffered for it, but a full socket can still block a write. The enabling gate for a serving stack is a test on the chosen server and proxy with compression and response buffering off for this resource. A slow reader and a reader that stops reading must each produce back-pressure. A stream that cannot write within a progress deadline must be terminated, and within a reclaim deadline after a stream ends its subscription slot, thread, socket and buffered bytes must be back at baseline, counted directly. Ordinary API latency must stay within budget meanwhile. The `request_completed` log line is written before the generator runs and proves none of this. Waitress 3.0.2 specifics: `outbuf_high_watermark` counts every pending byte, including headers and chunk framing; `channel_timeout` skips connections with a request in progress; the deprecated `send_bytes` above its default of 1 can hold back small heartbeats. Until the gate passes, streaming stays disabled on that stack.
    - **Server cap:** concurrent streams are capped per process below the server's thread count, so ordinary API requests keep threads. The slot is taken without waiting; over the cap, the server answers 503 before any frame (with `Retry-After` for non-browser clients; `EventSource` cannot read response headers). One release operation, which acts once, runs both when the generator finishes and when the response closes; a normal end, an early disconnect and a response never iterated must each return exactly one slot.
-   - **Browser connections:** over HTTP/1.1 a browser opens about six connections per host, shared by all tabs. A stream can wait for a connection, which the handshake timeout of item 7 covers; snapshot and refresh reads can also queue behind streams that are already open, inside the browser where no 503 is visible, which that timeout does not cover. With 1, 6 and 7 tabs, every snapshot and refresh must obtain a connection within a deadline. The means (fewer streams per browser, one stream shared between tabs, closing an open stream when data reads starve, or HTTP/2) are chosen after the prototype.
+   - **Browser connections:** over HTTP/1.1 a browser opens about six connections per host, shared by all tabs. A stream can wait for a connection, which the handshake timeout of item 7 covers; snapshot and refresh reads can also queue behind streams that are already open, inside the browser where no 503 is visible, which that timeout does not cover. With 1, 6 and 7 tabs, every snapshot and refresh must obtain a connection within a deadline. The user chose one stream per browser (2 December 2026): a leader tab holds it and shares it with the other tabs (item 7).
    - **Budgets:** the lifetime, heartbeat, freshness bound, server cap, log size, `ids` size bound, handshake timeout, progress and reclaim deadlines and calibration interval become measured budgets after a prototype, as the roadmap requires.
 4. **Endpoint contract and admission.** Before implementation, [the API contract](API_CONTRACT.md) and `openapi.yaml` describe the resource.
    - **Success and errors:** success is `text/event-stream` with the frames of item 1. Errors are returned before any frame in the existing JSON envelope; capacity has its own 503 code, distinct from `database_unavailable`. Responses keep `Cache-Control: no-store` and the request ID.
@@ -204,9 +204,24 @@ Events enter a bounded log with increasing sequence numbers. Subscribers hold a 
 
 The user approved the default-off loopback prototype. Its [22 November measurements](API_ACCEPTANCE.md#p52-stream-prototype-22-november-2026) inform the remaining decisions.
 
-- Set the budgets in items 3 and 7 and the roadmap's detector load/latency, queue/replay and stream/API concurrency budgets.
-- Choose how tabs share browser connections (item 3).
-- Decide whether frames may name execution IDs on a given catalog (item 2). Keep anonymous mode until decided.
+Decided by the user on 2 December 2026:
+
+- **Tab sharing:** one leader tab per browser holds the stream and shares it with the other tabs.
+
+  The mechanism is a proposal that the client design settles. It must stay within Baseline 2025, so `SharedWorker` is out.
+  - **Leader and relay:** `Web Locks` choose the leader, and `BroadcastChannel` relays frames to the other tabs. `Web Locks` needs a secure context, which loopback and HTTPS give, but a plain-HTTP intranet host does not; there the tabs need another way to coordinate, or each keeps polling.
+  - **Item 7 points the design must settle:**
+    - the leader closes its stream and abandons its probe when it is hidden or closed, and a new leader takes over with a fresh `resync`;
+    - at most one probe per sharing group, none with the flag off, and the `HEAD` 401/403 stop still applies;
+    - connection state (connecting, reconnecting, handshake timeout, polling, probing stopped) reaches every tab;
+    - each tab keeps its own pause, visibility and selection rules, and leaves fallback polling only after its own successful `resync` refresh;
+    - a tab returning to view still gets a `resync`.
+  - **Sharing scope:** the group key (browser, origin, application base) must match the one-stream-per-browser intent. The per-process server cap, the thread reserve and the 1/6/7-tab snapshot checks still apply.
+- **Frames stay anonymous for now** (`{"ids": null}`). Before any catalog may name execution IDs (item 2), an in-depth comparison of anonymous and named frames will weigh refresh cost against disclosure.
+
+Still open:
+
+- **Budgets:** the budgets in items 3 and 7, and the roadmap's detector load/latency, queue/replay and stream/API concurrency budgets. A draft table based on the current settings, P5.1b and the prototype awaits the user's approval: `.local/reports/reviews/20261202-p52-decisions/budget-draft.md`.
 
 The hosting permission policy decides the acceptable revocation delay (item 2). Topology, identity and the proxy remain hosting decisions. SSE as the first transport is decided by the roadmap.
 
