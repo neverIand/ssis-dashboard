@@ -219,9 +219,28 @@ Decided by the user on 2 December 2026:
   - **Sharing scope:** the group key (browser, origin, application base) must match the one-stream-per-browser intent. The per-process server cap, the thread reserve and the 1/6/7-tab snapshot checks still apply.
 - **Frames stay anonymous for now** (`{"ids": null}`). Before any catalog may name execution IDs (item 2), an in-depth comparison of anonymous and named frames will weigh refresh cost against disclosure.
 
-Still open:
+**Budgets, approved by the user on 2 December 2026.** These are the working targets for the budgets of items 3 and 7 and for the roadmap's detector, queue/replay and stream/API concurrency budgets. Each becomes final only once it is measured on the client integration. Production values are set on the chosen server and proxy, under the hosting hold. The basis for each value (current settings, P5.1b, the prototype) is in the draft: `.local/reports/reviews/20261202-p52-decisions/budget-draft.md`.
 
-- **Budgets:** the budgets in items 3 and 7, and the roadmap's detector load/latency, queue/replay and stream/API concurrency budgets. A draft table based on the current settings, P5.1b and the prototype awaits the user's approval: `.local/reports/reviews/20261202-p52-decisions/budget-draft.md`.
+| # | Budget | Value | Checked by |
+| --- | --- | --- | --- |
+| 1 | Detector poll interval | 5 s (current default) | Change-to-frame time on the native pages |
+| 2 | Change-to-frame latency | ≤ interval + 1 s at p95 (≤ 6 s) | 20+ changes, p95 |
+| 3 | Detector poll cost | Idle: no execution rows. Busy: ≤ 2,000 logical reads (`#ops` and `#det`) and ≤ 100 ms SQL per poll | Reads and time per poll at 2,000 / 20,000 / 100,000 executions |
+| 4 | Detector seed | Only when the detector's rules call for one; a subscriber's `resync` reads no SQL. ≤ 1,500 logical reads (`#ops` and `#det`; table variables not counted) and ≤ 200 ms at 100,000 executions | Seeds per hour in a soak run; reads and time per seed |
+| 5 | Freshness bound (health) | 3 poll intervals (15 s) | Stopped polls turn health stale within the bound |
+| 6 | Heartbeat | 15 s (current default) | Comment spacing; no idle disconnects on the chosen server and proxy |
+| 7 | Stream lifetime | 300 s (current default) | Ends with `retry`; the browser reconnects with its cursor |
+| 8 | Handshake timeout (client) | 10 s to the first frame, then polling | Blocked-connection case polls within 10 s |
+| 9 | Streams per process | 4 (current default), below the server's threads with a reserve for API requests | The 5th browser gets 503 and polls; row 18 holds |
+| 10 | Event log size | 1,000 events (detector default) | A cursor older than the replay window gives one `resync` and one refresh |
+| 11 | `ids` size bound | 100 IDs per frame, else `null`; unused while frames are anonymous | After the ID-naming comparison |
+| 12 | Slow-client progress deadline | 30 s without write progress ends the stream | Time from the last write progress to termination, slow and stopped readers |
+| 13 | Reclaim deadline | Slot, thread, socket and buffered bytes at baseline within 30 s of a stream ending | Those counts after each way a stream ends |
+| 14 | Calibration refresh (Overview, History) | 5 min for visible eligible pages with no active row; active rows keep today's timed refresh | One calibration per 5 min per visible eligible page |
+| 15 | Stream probe backoff | 30 / 60 / 120 / 240 / 300 s | At most one probe per sharing group |
+| 16 | Leader handover | A new leader streams within 2 s of the leader closing or hiding; no stream while all tabs are hidden | 1, 2 and 6 tabs: exactly one stream; handover time |
+| 17 | Browser connections | One stream per sharing group; every snapshot and refresh gets a connection within its own deadline | 1, 6 and 7 tabs: no data read queues behind streams |
+| 18 | Ordinary API latency with streams open | p95 within 10 % of the same run without streams; the 50-row page target (p95 < 1 s) still applies | Paired runs with 0 and 4 streams |
 
 The hosting permission policy decides the acceptable revocation delay (item 2). Topology, identity and the proxy remain hosting decisions. SSE as the first transport is decided by the roadmap.
 
