@@ -20,7 +20,7 @@ Every row requires no-store JSON, a server-generated request ID and the document
 | `GET /readyz` | One zero-row catalog dependency query, with a one/two-second driver cap; no diagnostic exception text. | Ready, native timeout, recovery; one query per call. | PASS: WSGI/SQL |
 | `GET /api/v1/folders` | Visible folder IDs/names with visible projects, unique aliases and bounded keyset paging. | Compare the full collection with independent catalog folders/projects. | PASS: WSGI/SQL |
 | `GET /api/v1/projects` | Exact folder scope, literal wildcard characters and separate folder/project identity. | Compare projects for a visible folder; hidden/absent names are equivalent empty collections. | PASS: WSGI/SQL |
-| `GET /api/v1/packages` | Exact folder and project scope; packages of the project's current version under the project list's visibility, with separate package/project/folder identity (F2, History suggestions). | Compare packages for a visible project with independent catalog packages/projects/folders; hidden/absent names are equivalent empty collections. | PASS: WSGI/SQL, 26 November: every visible project's chains (both sorts and directions, limit 1) match independent SQL for the configured identity and both reader logins (the restricted reader sees 3 of 5 packages). Restricted reader with 20,000 more packages in another project: fence 426 logical reads / 11 ms. A project that itself holds 20,000 packages costs that reader about 2 million reads per statement (9.6 s fence, 10.2 s page) from the catalog view's per-row permission check. [Next action 38](PROGRESS.md#next-actions). |
+| `GET /api/v1/packages` | Exact folder and project scope; packages of the project's current version under the project list's visibility, with separate package/project/folder identity (F2, History suggestions). | Compare packages for a visible project with independent catalog packages/projects/folders; hidden/absent names are equivalent empty collections. | PASS: WSGI/SQL (`802b500`, 26 November 2026). All visible project chains matched at limit 1 in both sorts and directions for the configured identity and both readers (restricted: 3 of 5 packages). With 20,000 packages added to another project, that reader's fence in the shipped SQL used 427 logical reads / 11.6 ms. Per-row visibility in a 20,000-package project cost about 2 million reads per statement (shipped fence 8.6 s, page 10.1 s; the earlier record's 426 reads / 11 ms and 9.6 s / 10.2 s were the comparison join variant's, `scale-final-vs-join.json`). Fence and page together exceed the 15 s browser deadline. End-to-end timing is NOT RUN. [F2 run evidence](PROGRESS.md#next-actions). |
 | `GET /api/v1/executions` | Creation-time `[from,to)` cohort including no-start rows; actual NULL timings, string BIGINTs and global orders before paging. Display settings do not replace explicit bounds. | Full ID traversal versus visible independent SQL; reuse returned bounds for metrics; detail IDs remain usable. | PASS: WSGI/SQL |
 | `GET /api/v1/metrics/summary` | All statuses in the same folder/project/creation cohort, even when the list selects succeeded only. No current-status-at-a-past-time claim. | Counts and total versus the entire independent cohort; selected-status list count matches that status card. | PASS: WSGI/SQL |
 | `GET /api/v1/metrics/timeline` | Zero-filled IANA calendar buckets over the selected creation cohort. Starts/successes/failures describe those created executions, not separate start/end-time throughput buckets. | Each bucket versus independently grouped creation timestamps and selected statuses; totals match the selected list. | PASS: WSGI/SQL |
@@ -33,22 +33,13 @@ Every row requires no-store JSON, a server-generated request ID and the document
 
 ## G01/G02 local API results: 26 October 2026
 
-Task 2 added explicit SQL LIKE selectors to history and one separately scoped server-label GET. Exact history, cursor binding and the fourteen-operation evidence are unchanged; the new operation is outside the original Stage C replay. Three opt-in native history tests pass: exact pages in both directions, sampling edges, and mixed-package LIKE and bracket patterns against an independent per-package estimate oracle. In native HTTP and browser replay the label matches legacy; metadata stays zero-query, the label is one scalar query with five-second limits, and its failures stay isolated without retry or polling. All of this ran as the configured local administrator, not an independent reader.
+Task 2 (`131fece`) added explicit History LIKE selectors and a separate server-label GET. Three native tests passed exact bidirectional paging, sampling edges and mixed-package LIKE/bracket patterns against an independent per-package estimate oracle. Exact history and cursor binding are retained. The server-label GET is outside the fourteen-operation Stage C replay. Native HTTP/browser replay matched the legacy label with one scalar query and five-second limits. Metadata remained zero-query and label failure stayed isolated without retry or polling. The configured local administrator ran these checks.
 
-History pages over 2,000, 20,000 and 100,000 connection-local executions (200 package identities) select 201 IDs before enrichment and read the historical source once across page scopes. That removed the prototype's per-package rescans (2,000-row descending page: 2,592,402 to 2,402 source rows read). Five uninstrumented samples per case:
-
-| Source rows / page | Source rows read | Logical reads / scans | Median ms (range) |
-| --- | ---: | ---: | ---: |
-| 2,000 / descending first | 2,402 | 1,315 / 412 | 105 (84–260) |
-| 20,000 / descending first | 20,402 | 1,731 / 412 | 251 (159–586) |
-| 100,000 / descending first | 100,402 | 3,806 / 412 | 731 (665–11,850) |
-| 100,000 / ascending first | 100,402 | 3,398 / 412 | 328 (290–392) |
-
-Some 20,000/100,000 descending plans spill a sort and report memory-grant warnings. The cause of the 11.85-second sample is not established. The first-page fence reads 1–3 source rows; a 200-row response is about 115 KB. Growth stays linear in visible history. Evidence: `.local/reports/backend/20261026-legacy-gaps/`. Reader, representative-workload, browser-lifecycle and hosting gates remain open.
+Across 2,000/20,000/100,000 connection-local executions (200 package identities), selecting 201 IDs before enrichment lets the page read the historical source once across its scopes. The 2,000-row descending page went from 2,592,402 to 2,402 source rows read. The fence reads 1–3 source rows and a 200-row response is about 115 KB. Work grows linearly with visible history. Some 20,000/100,000 descending sorts still spill and warn about memory grants. At 100,000 the descending first-page median was 731 ms (665–11,850). Independent reader, representative workload, browser lifecycle and hosting remain open. Evidence is in `.local/reports/backend/20261026-legacy-gaps/`.
 
 ### Task 3 scoped follow-up: 27 October 2026
 
-The independent review kept the algorithm and its reduction in repeated reads. Thirty samples of the 100,000-row descending first page gave a median of 570 ms (451–620); the 11.85-second sample did not recur, and its cause is still unknown (the 9 November review, R-05, suggests plan eviction on this workstation; not proven). The sort still spills: 73,632 actual against 838 estimated rows, 486 pages through tempdb. No hint, statistics or catalog change was made to hide it. The server label now follows legacy's `@@SERVERNAME` and SQL Azure expression; renamed-host and SQL Azure conditions are NOT RUN. Evidence: `.local/reports/backend/20261027-task3-review/`. [Progress](PROGRESS.md#task-3-review-submilestones) owns the verdict.
+`8b51ee2` kept the algorithm for its reduction in repeated reads. In 30 repeat samples the 100,000-row descending first page took a median of 570 ms (451–620). The 11.85-second outlier did not recur and its cause remains unverified (R-05 suggests plan eviction on this workstation). The sort still spilled through tempdb: 486 pages in the original plan and 477 in the repeat plan (`raw/sql-repeat/desc-first-5.sqlplan`), with query, statistics and catalog held fixed. The label now follows legacy's `@@SERVERNAME` and SQL Azure expression. Renamed-host and SQL Azure conditions are NOT RUN. [Progress](PROGRESS.md#task-3-review-submilestones) records the verdict. Evidence is in `.local/reports/backend/20261027-task3-review/`.
 
 ## Shared boundary checks
 
@@ -174,153 +165,73 @@ Each record keeps its date, candidate, method, decision-relevant figures, limits
 
 ### P5.2 stream prototype: 22 November 2026
 
-Development server (Werkzeug, threaded) on 127.0.0.1 with `GET /api/v1/changes`; the detector read an in-memory catalog so changes could be injected, and data reads used the local SSISDB. Harness and measurements: `.local/tools/stream-prototype/`. HTTP rows are from the run after the first review round; unit tests, not these runs, cover every way a stream ends.
+The prototype was committed as `5a0a6a3`; its HTTP figures come from the run after the first review round (rounds 3 and 4 then corrected the send deadlines). It served `GET /api/v1/changes` on threaded Werkzeug at 127.0.0.1 over HTTP/1.1. The harness (`.local/tools/stream-prototype/`) used a synthetic detector catalog and real local SSISDB for data reads. A separate real-SSISDB detector check became healthy in 3.4 s after seed and first poll (2 s interval), opening `resync` and then `{"ids":[]}` on reconnect.
 
-| Check | Result |
-| --- | --- |
-| Opening frame, 60 opens over HTTP | p50 15 ms, p95 26 ms; no cursor opens `resync`/`subscribe`, a valid cursor opens `changes {"ids":[]}` |
-| Heartbeat 2 s, lifetime 12 s | comments 2.00–2.01 s apart; `retry: 1000` and the end at 12.0 s |
-| Change to frame (poll interval 1 s), 10 changes | p50 1,004 ms, max 1,012 ms |
-| Python client closed after reading `id:` and `data:`, before the blank line | it kept the earlier cursor; its reconnect replayed both changes in one larger batch; a reconnect with the newer cursor opened `{"ids":[]}` |
-| `removed`, log overflow (20 entries), new generation | `{"ids":null}`; `resync`/`cursor`; `resync`/`cursor` |
-| Bad poll during an open stream | `stale` with an empty `id`; new streams opened `stale` for 2.2 s, then `resync`/`detector` after the reseed and a poll |
-| Slots (only the slot counter was sampled) | the 9th of 8 got 503 `stream_capacity` with `Retry-After: 5`; a client that closed its socket freed the slot within one heartbeat (1–2 s); a client that kept its socket but stopped reading kept it until the lifetime (12 s) |
-| Admission | `Sec-Fetch-Site` `same-site`, `cross-site`, `none`: 403; HEAD 200 without a slot |
-| Browser, 1 tab | opening frame 3 ms; one snapshot (`/api/v1/executions`, 15 October window) 340 ms before and one 839 ms with the stream open |
-| Browser, 6 tabs | all six opened in 3–4 ms; one snapshot from the sixth tab was aborted at 15 s without a connection, and one new-tab navigation to the origin failed; after one stream closed, a snapshot took 717 ms |
-| Browser, 7 tabs | a 7th stream, opened for the first time, stayed `CONNECTING` (the server saw six) and opened after 31 s, when another stream reached its 120 s lifetime |
-| Real SSISDB detector | healthy 3.4 s after start (seed and first poll, interval 2 s); `resync` then `{"ids":[]}` on reconnect |
+The HTTP rerun opened in p50 15 ms / p95 26 ms (60 opens). With a 2 s heartbeat and 12 s lifetime, comments arrived 2.00–2.01 s apart and the stream ended at 12.0 s with `retry: 1000`. Change to frame took p50 1,004 ms and max 1,012 ms (10 changes, 1 s polling). The Python client kept the earlier cursor across a cut before the blank line and replayed both changes. The newer cursor opened an empty batch. The ninth stream at the eight-slot cap got 503 `stream_capacity` with `Retry-After: 5`. A socket close freed a slot in 1–2 s. A client that stopped reading kept its slot until the 12 s lifetime. The HTTP evidence covers the 20-entry log overflow, removal, generation change, bad poll/reseed and admission. Unit tests cover every response-end case.
 
-The browser was the desktop app's Chromium pane over HTTP/1.1, one sample per case. Six streams in that browser left no connection for other requests to the origin, so the client design needs one stream shared between tabs, fewer streams, or HTTP/2 before integration. A client that stopped reading kept its slot until the lifetime, about 12 s; write stalls, buffered bytes, threads and sockets were not sampled, and automatic `EventSource` reconnection after a normal end was not observed. NOT RUN: Waitress, a proxy, HTTP/2, the native pages, reader identities. Evidence: `.local/reports/backend/20261122-p52-prototype/`.
+In the desktop Chromium pane (one trial per case), one tab could load a snapshot with a stream open. At six streams, a snapshot was aborted at 15 s and new-tab navigation failed. The seventh stream waited 31 s for a connection freed by a stream reaching its 120 s lifetime. Share or limit streams, or verify HTTP/2 before client integration. Automatic browser reconnection after a normal end was unobserved. NOT RUN covers Waitress, the proxy, HTTP/2, native pages, reader identities and production. Only slot counts were sampled for capacity and reclamation. Write stalls, buffered bytes, threads and sockets remain unmeasured. Evidence is in `.local/reports/backend/20261122-p52-prototype/`.
 
 ### Ordinary-sort logging lookup: 20 November 2026
 
-R-07 of the 19 November review. `api-executions-page.sql` and `api-executions-ordered-page.sql` read the system `LOGGING_LEVEL` value through an `OUTER APPLY` that returned one row per matching parameter row. A native run with the temporary-table fixture and a second system row on one execution confirmed the review: both files returned the execution twice. Served as the last page row it carried whichever level came first; as the first of two rows the API answered 500; as the look-ahead row it moved to the next page. Both files now aggregate inside the apply, with `COUNT_BIG(*)` and `MAX` of the value per execution, return the count as `logging_rows`, and the API checks every fetched row, including the look-ahead, for every sort. With the same 20 boundary cases (ID and `created_at` order, both directions, limits one and two, the duplicate in each position) the SQL now returns each execution once with a count of two; replaying those rows through the adapter gives 500 in all 20, where the old adapter gave 16 pages and four 500s.
+For R-07, `8413d7e` aggregates system `LOGGING_LEVEL` with `COUNT_BIG(*)` and `MAX` inside the `OUTER APPLY` in `api-executions-page.sql` and `api-executions-ordered-page.sql`. This prevents duplicate execution rows. The API checks `logging_rows` for every sort, including the look-ahead. All 20 native fixture cases (ID and `created_at`, both directions, limits 1 and 2) returned the execution once with a count of two. Adapter replay gave 20 safe 500s, versus 16 pages and four 500s before.
 
-Before (`a700e4b`) and after alternated over 104 cases: the real catalog in three contexts (administrator, `dashboard_reader`, `dashboard_limited`), two selections, ID order both ways, `created_at` and `status`; 2,000 and 20,000 temporary executions with six selections, ID order both ways, `created_at` and `package_name`, first and second pages. Ordered execution IDs matched in all 104; response bodies are covered separately by the unit fixtures.
-
-| Group | Source logical reads | Source scans | Work-table reads | Compile CPU | Sum of medians |
-| --- | --- | --- | --- | --- | --- |
-| Real, administrator and `dashboard_reader` (8 each) | 2,656 → 3,844 | 180 → 312 | 1,456 → 880 | about equal | about equal |
-| Real, `dashboard_limited` (8) | equal | 468 → 492 | equal | about equal | 2,658 → 2,463 ms |
-| 2,000 temporary (36) | 18,705 → 34,071 | 4,292 → 9,488 | equal | 431 → 336 ms | 1,871 → 1,757 ms |
-| 20,000 temporary (44) | equal | equal | equal | about equal | 3,342 → 3,394 ms |
-
-Reads rose in 44 cases (16 real, 28 at 2,000), by up to 599 pages, with more source scans. The likely reason, from the scan counts and without actual plans, is that the old shape could read the parameter rows with one scan and a join while the aggregate in the apply seeks once per page row. Ten of the 44 also had higher medians; one exceeded 10 % plus 5 ms (2,000, folder pattern, `created_at` first page, 41.6 → 57.7 ms). At 20,000 executions reads, scans and work-table reads matched case by case; five cases there were slower by more than 10 % plus 5 ms (up to 47 ms) with identical I/O, so their cause is not established and run-to-run variation is the likely one. A grouped lookup joined to the page IDs kept source reads equal on the real catalog but raised work-table reads and compile CPU everywhere and was slower in total; it was rejected. No `RECOMPILE` was added. Evidence: `.local/reports/backend/20261120-r07-boundary/`. The older local helper `.local/backend-validation/tools/measure-execution-query.py` compares whole rows with a historical projection that lacks `logging_rows`; pin both inputs or compare common fields if it is reused. Not checked: actual plans and rows read (readers lack `SHOWPLAN`), 100,000 executions, an office catalog, a real duplicate row.
+Compared with `a700e4b`, ordered IDs matched in all 104 alternating cases across three real-catalog visibility contexts and 2,000/20,000 temporary rows. Source reads rose in 44 cases (16 real, 28 at 2,000), by up to 599 pages. At 2,000 the total rose from 18,705 to 34,071, and the folder-pattern `created_at` first page went from 41.6 to 57.7 ms. At 20,000, source reads, scans and work-table reads matched case by case. Five medians rose by more than 10 % plus 5 ms (up to 47 ms). A grouped join used more work-table reads and compile CPU and was slower overall, so it was rejected. No `RECOMPILE` was added. If reusing `.local/backend-validation/tools/measure-execution-query.py`, pin both inputs or compare common fields because its historical projection lacks `logging_rows`. NOT RUN covers actual plans and rows read (readers lack `SHOWPLAN`), 100,000 rows, an office catalog and a naturally occurring duplicate. Evidence is in `.local/reports/backend/20261120-r07-boundary/`.
 
 ### Parameter scope filter: 17 November 2026
 
-Office feedback F5 (Progress Next action 26). `scope=project|package|system` binds `@object_type`, which filters only the bounded key selection of `api-values-parameters-page.sql`; the ID fence, enrichment and masking are unchanged. The method and catalog are as in the 16 November record below: every execution paged to the end at limit 5 under the administrator, `dashboard_reader` and `dashboard_limited`. Unfiltered pages read exactly what they read before (first walk 1,982 pages for the administrator at limit 5; 2,610 for `dashboard_limited`), with medians of 12–14 ms (administrator) and 24–32 ms (`dashboard_limited`) in both versions over two alternating rounds. A filtered walk reads at most what an unfiltered page reads: at most 36 pages per request for the administrator, and 330–407 against 473 for `dashboard_limited`. Medians over three rounds per scope were 12–18 ms (administrator) and 19–43 ms (`dashboard_limited`), with 15–20 requests each. The native value test also walks each scope alone at limit 2 over interleaved rows and past the fence. Evidence: `.local/reports/backend/20261117-parameter-scope-filter/`. Not checked: plans and compile time, many parameters per execution, an office catalog.
+Office F5 (`0c57c40`) binds `scope=project|package|system` to `@object_type` in the bounded key selection of `api-values-parameters-page.sql`. The ID fence, enrichment and masking are retained. Using the [scope-order walk](#parameter-scope-order-16-november-2026) at limit 5, unfiltered logical reads matched before and after. Filtered requests used at most 36 logical reads for the administrator and 330–407 against 473 for `dashboard_limited`. The native test walks each scope at limit 2 over interleaved rows and past the fence. NOT RUN covers plans and compile time, many parameters per execution and an office catalog. Evidence is in `.local/reports/backend/20261117-parameter-scope-filter/`; it holds three timing rounds for `project` and `package` but only one (`f-after-50.json`) for `system`.
 
 ### Parameter scope order: 16 November 2026
 
-Office feedback batch D (Progress Next action 24). `api-values-parameters-page.sql` selects the bounded key page by `object_type, execution_parameter_id` with a two-part seek instead of by ID; the ID fence, the key selection before value conversion and the sensitive masking are unchanged. Local catalog: 16 executions with parameters, 282 parameter rows, at most 18 per execution, already grouped by scope in ID order. Each execution was paged to the end at limits 5 and 50 under the administrator, `dashboard_reader` and `dashboard_limited` (`EXECUTE AS USER`). The table shows two alternating before/after rounds.
+Office batch D (`e59b400`) keeps the ID fence and sensitive masking and selects the bounded keys by a two-part seek on `object_type, execution_parameter_id` before value conversion. In the local catalog (16 executions, 282 parameter rows, at most 18 per execution, already grouped in ID order), the administrator and the two reader contexts (`dashboard_reader` and `dashboard_limited` via `EXECUTE AS USER`) paged every execution to the end. Across alternating walks at limits 5 and 50, logical reads differed by at most six pages over 58 requests and timings overlapped.
 
-| Context, limit | Logical reads, first walk of all executions: before → after | Median ms per page, round 1 / round 2: before → after |
-| --- | ---: | --- |
-| Administrator, 5 | 1,976 → 1,982 | 13.9 / 10.9 → 10.1 / 14.8 |
-| Administrator, 50 | 1,001 → 1,003 | 13.9 / 10.6 → 9.7 / 15.9 |
-| `dashboard_reader`, 5 | 1,976 → 1,982 | 13.3 / 10.3 → 9.2 / 15.3 |
-| `dashboard_limited`, 5 | 2,610 → 2,610 | 25.8 / 25.6 → 23.4 / 17.6 |
-
-Reads differ by at most 6 pages over 58 requests, and the timings overlap between versions. The native test `test_value_queries` inserts parameter rows with alternating scopes inside a rolled-back savepoint, then pages at limits 2 and 3 across the scope boundary and past the fence; it passed with the other 25 native tests. Identity values it allocates are not rolled back. Evidence: `.local/reports/backend/20261116-parameter-order/`. Not checked: plans and compile time, a catalog whose ID order interleaves scopes, executions with hundreds of parameters, an office catalog.
+All 26 native tests passed, including `test_value_queries` paging interleaved scopes at limits 2 and 3 across the scope boundary and fence. The savepoint rolls back the inserted rows but consumes their identity values. NOT RUN covers plans and compile time, a catalog with scopes interleaved by ID, hundreds of parameters per execution and an office catalog. Evidence is in `.local/reports/backend/20261116-parameter-order/`.
 
 ### Page-selection RECOMPILE removal: 15 November 2026
 
-The user chose to remove `OPTION (RECOMPILE)` from the page-selection statement of `api-executions-ordered-page.sql` and `api-executions-sort.sql`, which batch H had kept. Four hints remain in the execution list, all `RECOMPILE, FORCE ORDER` on event aggregation. With and without the two hints alternated in one run: 36 real-catalog cases (19 executions, three reader contexts) and 112 temporary cases (2,000 and 20,000 executions). Returned IDs, work-table reads and source scan counts were equal in all 148; source reads were equal in 102 (10 temporary cases read 1 page more, 36 read 8–36 fewer).
+`6fd1b6f` removed the two page-selection `OPTION (RECOMPILE)` hints in `api-executions-ordered-page.sql` and `api-executions-sort.sql` by user decision. The [batch H receipt](#batch-h-execution-list-recompile-narrowing-14-november-2026) identifies the four remaining event-aggregation hints. The default `execution_id` path was unaffected.
 
-| Median ms, with hints → without | Ordinary sort | Calculated sort |
-| --- | ---: | ---: |
-| Real, administrator | 462 → 349 | 433 → 234 |
-| Real, `dashboard_reader` | 480 → 335 | 390 → 252 |
-| Real, `dashboard_limited` | 455 → 352 | 423 → 251 |
-| 2,000 temporary | 69 → 62 | 106 → 84 |
-| 20,000 temporary | 100 → 91 | 157 → 171 |
+With the corrected collector and the same 148-case workload as batch H, IDs, work-table reads and source scans matched in all 148. Source reads matched in 102 (10 read one page more and 36 read 8–36 fewer). On the real catalog all 30 sorted cases ran 64–166 ms faster for ordinary sorts and 98–239 ms faster for calculated sorts. Compile CPU per request fell from 199–343 to 125–265 ms. At 20,000 temporary rows the ordinary median fell from 100 to 91 ms and the calculated median rose from 157 to 171 ms. The largest slowdown was the unfiltered `package_name` second page (203 → 446 ms). Batch H's wider cached sort keys are a possible explanation. A 64-run reuse check for the fence and calculated sorts held IDs and reads.
 
-On the real catalog all 30 sorted cases were faster (64–166 ms ordinary, 98–239 ms calculated) and compile CPU per request fell from 199–343 ms to 125–265 ms. Of the 112 temporary cases 39 were faster and 16 slower by more than 10 % plus 5 ms, 13 of them at 20,000 executions and 7 of those unfiltered; the largest was the unfiltered `package_name` second page, 203 → 446 ms. The explanation supported by the batch H plans, single observations with no other cause isolated, is that a cached plan sorts on all 12 (ordinary) or 5 (calculated) `CASE` keys instead of 3; plans were not captured again. The default `execution_id` list is not affected. A reuse check (fence and three calculated sorts, four selections in both orders at 20,000) returned the same IDs and reads in all 64 runs. Evidence: `.local/reports/backend/20261115-select-hints/`. Not checked: plans or operator rows read for this change (readers lack `SHOWPLAN`); reuse for the ordinary sorts, across a change of sort on one cached batch and around the logging-level index; 100,000 executions; an office catalog; pooled connections over time. If a large catalog shows the slower pages, restoring the ordinary page's hint is a one-line change.
+NOT RUN covers new plans and operator rows read (readers lack `SHOWPLAN`), reuse for ordinary sorts, changes of sort on a cached batch and around the logging-level index, 100,000 rows, an office catalog and pooled connections over time. If a large catalog reproduces the slowdown, restoring the ordinary page's hint takes one line. Evidence is in `.local/reports/backend/20261115-select-hints/`.
 
 ### Calculated-sort logging lookup: 14 November 2026
 
-`api-executions-sort.sql` read the system `LOGGING_LEVEL` value through `UPDATE … JOIN`, which takes an arbitrary one of two matching rows. Both lookups now join a grouped subquery returning `MAX` of the value and `COUNT_BIG(*)` per execution, the batch returns the count as `logging_rows`, and the API rejects a count other than 0 or 1 as detail and History do. When sorting by logging level the cohort first gets a unique clustered index on `execution_id`. Before (`7672278`) and after alternated over 51 cases: the real catalog in three contexts, two selections and three sorts; 20,000 temporary rows with six selections, three sorts, two pages. Ordered IDs were the same in all 51 for every shape. Totals are over the 11 temporary logging-level cases:
+`3648ad4` replaces the arbitrary duplicate pick in `api-executions-sort.sql` with grouped `MAX` and `COUNT_BIG(*)` for both system `LOGGING_LEVEL` lookups. The API rejects `logging_rows` outside 0 or 1. The logging-level sort uses a unique clustered cohort index on `execution_id`. All 51 ordered-ID comparisons with `7672278` matched for every tested shape (three real-catalog contexts and 20,000 temporary rows). The adopted shape kept source reads and scans equal and cut worktable plus temporary-table reads from 69,275 to 9,674 over 11 temporary logging-level cases. The index costs extra reads on small scopes (up to 937 → 3,093 in the fixture and 3–23 extra pages per real case).
 
-| Shape | Source logical reads | Worktable and temporary-table reads | Sum of medians | Decision |
-| --- | --- | --- | --- | --- |
-| Grouped subquery, with the index | Equal in all 51, scans too | 69,275 → 9,674 | 2,370 → 2,316 ms | Adopted |
-| The same without the index | Equal in all 51 | 69,275 → 69,403 | 2,421 → 2,882 ms | Rejected |
-| Group after joining the temporary table again | Within 27 pages | 69,275 → 200,279 | 2,821 → 2,949 ms | Rejected |
-| `CROSS APPLY` per row | 28,434 → 299,201 | 69,275 → 69,403 | 2,724 → 2,940 ms | Rejected |
-
-Per case, the adopted shape read less in eight cases (unfiltered 20,432 → 607) and more in three small ones (the index on a small cohort, at most 937 → 3,093); medians moved between −79 and +61 ms without a pattern. The cohort lookup statement at 20,000 rows took 274 ms before (sort, merge join, 1.7 MB grant), 580 ms without the index (hash join) and 194 ms plus 36 ms for the index after (merge join, no grant). A fresh compile of the batch took 308–551 ms before and 310–484 ms after; on a warm connection compile time did not visibly grow, which does not prove the index adds no recompilation. On the real catalog source reads and scans were equal in all 18 cases, while temporary-table reads of the logging-level sort rose by 3–23 pages per case (the index), an accepted cost; actual plans, readable only as administrator, read 320 rows before and 301 or 320 after. A native test adds a second system row inside a savepoint and gets one row with a count of two and the larger value for all four sorts. Evidence: `.local/reports/backend/20261114-logging-rows/` (figures from the corrected message collector; first runs in `old-collector/`). Not checked: 100,000 executions, an office catalog, plans under reader visibility, a real duplicate row.
+The native duplicate test returned one row with a count of two and the larger value for all four sorts. NOT RUN covers 100,000 rows, an office catalog, plans under reader visibility and a naturally occurring duplicate. Figures use the corrected message collector. Evidence and the earlier `old-collector/` runs are in `.local/reports/backend/20261114-logging-rows/`.
 
 ### Reversed-duration sort key: 14 November 2026
 
-The duration sort key is NULL when the end precedes the start, matching the NULL `duration_seconds` the API now reports; the negative key used to fail cursor encoding. Before (`a44ef35`) and after alternated, duration sort in both directions:
-
-| Source | Cases | Same IDs | Reads and scans |
-| --- | ---: | ---: | --- |
-| Real catalog, three contexts (none reversed) | 6 | 6 | Equal |
-| 2,000 and 20,000 temporary, none reversed | 12 | 12 | Equal |
-| 2,000 and 20,000 temporary, 1 in 500 reversed | 12 | 10 | Equal in 11; one read 2 pages fewer of 2,546 |
-
-The two differing cases are the ascending unfiltered pages, where reversed rows now sort with the NULLs instead of first. Real-catalog timings were 461–514 ms after and 471–513 ms before. The native fixture has two reversed rows, on which the old SQL fails with `Invalid database sort key`. Evidence: `.local/reports/backend/20261114-reversed-duration/recount/`. Not checked: 100,000 executions and an office catalog.
+`34bfe8e` makes end-before-start rows sort with the NULLs, matching their NULL `duration_seconds` and avoiding cursor-encoding failure. Compared with `a44ef35`, 30 alternating duration-sort comparisons covered both directions on real and 2,000/20,000-row temporary sources, with and without injected reversals in the fixture. Only the two unfiltered ascending pages changed IDs, as intended. Scans matched throughout and reads matched except for one case that read two pages fewer of 2,546. The old SQL failed with `Invalid database sort key` on the native fixture's two reversed rows. NOT RUN covers 100,000 rows and an office catalog. Corrected evidence is in `.local/reports/backend/20261114-reversed-duration/recount/`.
 
 ### Batch H execution-list RECOMPILE narrowing: 14 November 2026
 
-The 10 November review (N-03) proposed removing six of the ten `OPTION (RECOMPILE)` hints in the execution list. This batch removed four; the other two followed on 15 November (above). It supersedes the C8.2b.3 note that the fence retains its recompilation.
+`a44ef35` removed four of ten execution-list `RECOMPILE` hints for N-03: the upper-ID fence in `api-executions-fence.sql` and the cohort materialization and two logging-level lookups in `api-executions-sort.sql`. Batch H kept two page-selection hints after removing them increased the sort from 3 to 12 ordinary or 5 calculated `CASE` keys in the 20,000-row plans. In those single plans selection took 287–364 ms instead of 70–77 ms (ordinary) and 149 instead of 69 ms (calculated). The [15 November comparison](#page-selection-recompile-removal-15-november-2026) led to removal of those two. The four event-aggregation `RECOMPILE, FORCE ORDER` hints across all three page files remain and were not retested. This supersedes the C8.2b.3 fence note.
 
-| Statement | Hint | Result |
-| --- | --- | --- |
-| `api-executions-fence.sql`, upper ID | `RECOMPILE` | Removed |
-| `api-executions-sort.sql`, cohort materialization | `RECOMPILE` | Removed |
-| `api-executions-sort.sql`, logging level for the cohort and for the page | `RECOMPILE` (2) | Removed |
-| `api-executions-ordered-page.sql` and `api-executions-sort.sql`, page selection | `RECOMPILE` (2) | Kept here; removed on 15 November |
-| Event aggregation in all three page files | `RECOMPILE, FORCE ORDER` (4) | Kept, not retested |
+Compared with `c0d3dc0`, 36 real cases (19 executions, three visibility contexts) and 112 temporary cases (2,000/20,000 executions) gave equal IDs, work-table reads and source scans. Source reads matched in 141 of 148. For the administrator the real fence median fell from 115 to 3 ms and the calculated median from 578 to 466 ms. Fence compile CPU fell from 47–63 ms to 0 and calculated sorts used 19–156 ms less. At 20,000 temporary rows the calculated median went from 237 to 246 ms. The fence and calculated-sort reuse check at 20,000 held IDs and reads.
 
-Committed SQL (`c0d3dc0`) and candidate alternated: 36 real-catalog cases (19 executions; administrator, `dashboard_reader`, `dashboard_limited`; all statuses and status 7; fence, two ordinary and three calculated sorts) and 112 temporary cases (2,000 and 20,000 executions, six selections, two pages). IDs were identical in all 148, work-table reads and source scans equal; source reads were equal in 141 (four fences 2 → 3 pages, three logging-level sorts 24–27 fewer).
-
-| Median ms, before → after | Fence | Ordinary sort | Calculated sort |
-| --- | ---: | ---: | ---: |
-| Real, administrator | 115 → 3 | 498 → 498 | 578 → 466 |
-| Real, `dashboard_reader` | 117 → 10 | 482 → 477 | 555 → 419 |
-| Real, `dashboard_limited` | 87 → 4 | 439 → 444 | 529 → 426 |
-| 2,000 temporary | 6 → 1 | 82 → 79 | 142 → 113 |
-| 20,000 temporary | 9 → 3 | 115 → 118 | 237 → 246 |
-
-Compile CPU per batch from `STATISTICS TIME` (administrator and `dashboard_limited`): fence 47–63 ms → 0; calculated sorts 19–156 ms less; ordinary sort unchanged. No real case and 6 of 112 temporary cases were slower by more than 10 % plus 5 ms (19–57 ms, equal reads). A first candidate also removed the two page-selection hints; in single actual plans at 20,000 the selection statement then sorted on 12 (ordinary) or 5 (calculated) `CASE` keys instead of 3 and took 287–364 ms instead of 70–77 ms (ordinary) and 149 instead of 69 ms (calculated); no other cause was isolated, and the hints were kept here. That candidate was also faster on the real catalog in 35 of 36 cases, which led to the 15 November comparison. A reuse check (fence and three calculated sorts, four selections in both orders at 20,000) kept IDs and reads. Evidence: `.local/reports/backend/20261114-batch-h-recompile/recount/` (corrected collector, both SQL versions pinned; the first run, which counted some messages twice, is in the parent folder). Not checked: reuse on real views with selective filters, pooled connections over time, 100,000 executions, an office catalog.
+`edde28b` records the corrected-collector figures for both pinned SQL versions. The parent folder holds the first run, which double-counted some messages. NOT RUN covers reuse on real views with selective filters, pooled connections over time, 100,000 rows and an office catalog. Evidence is in `.local/reports/backend/20261114-batch-h-recompile/recount/`.
 
 ### C4 list-page estimate SQL work: 8 November 2026
 
-UX item O11 adds `estimate` to `/executions` rows. Active estimates are opt-in (`API_ACTIVE_ESTIMATES_ENABLED`) and cached per process by execution and start time, so a list page reads only its uncached active rows, in one `api-executions-estimates.sql` call after the page is selected; the [contract](API_CONTRACT.md) owns the cache rules. The batch reads the target IDs through the public view into a `SELECT INTO` temporary table (keeping the catalog collation) and estimates all their identities in one read of the catalog. Fixture as in C1/C3, newest 200 executions active (110 identities); one actual-plan diagnostic and 10 warm samples per case:
+UX O11 (`bf7c772`) adds opt-in list-row estimates (`API_ACTIVE_ESTIMATES_ENABLED`). One `api-executions-estimates.sql` call after page selection covers uncached active rows. It reads target IDs through the public view into a `SELECT INTO` temporary table to preserve catalog collation. The per-process cache keys by execution and start time. It avoids estimating the same running execution on every 30-second refresh. See the [contract](API_CONTRACT.md) for cache rules.
 
-| Executions | Targets | Source rows read / logical reads | Warm median ms | Spills |
-| --- | --- | --- | --- | --- |
-| 2,000 | 1 / 50 / 200 | 2,002–2,201 / 28–426 | 26–68 | 0 |
-| 20,000 | 1 / 50 / 200 | 20,002–20,201 / 242–640 | 52–139 | 1 sort (50, 200) |
-| 100,000 | 1 / 50 / 200 | 100,002–100,201 / 1,198–1,795 | 216–624 | 1 sort (50, 200) |
-
-The read covers every visible execution once at any target count, because no index covers names or end times. At 100,000 rows the ranking statement dominates (hash join of about 95,000 successes to the page's identities, then a window sort whose grant was estimated for 3,150 rows and spilled once). Every estimate matched the Python oracle; no `RECOMPILE` was added. The cache makes this acceptable: each running execution is read once per cache lifetime, not on every 30-second refresh. On the real views (18 executions) the read took a median of 32 ms; through Flask the finished list makes no estimate query, and a forced-active page makes one, matching History, then none on the next request. Evidence: `.local/reports/backend/20261108-c4-list-estimates/`. Reader identity and representative volume NOT RUN.
+The C1/C3 fixture had 2,000/20,000/100,000 executions, the newest 200 active (110 identities), and 1/50/200 targets. Without a name or end-time index the batch reads the visible source once per estimate batch. At 100,000 it reads 100,002–100,201 source rows / 1,198–1,795 logical reads (216–624 ms warm median). The ranking sort spills once at 20,000 and 100,000 for 50 or 200 targets. At 100,000 the ranking statement dominates, with a hash join of about 95,000 successes to the page's identities and a window sort grant estimated for 3,150 rows. Every estimate matched the Python oracle. No `RECOMPILE` was added. On the 18-execution real catalog the read took a median of 32 ms. The finished list made no estimate query through Flask and a forced-active page made one, matching History, then none on the next request. Reader identity and representative volume NOT RUN. Evidence is in `.local/reports/backend/20261108-c4-list-estimates/`.
 
 ### C3 detail estimate SQL work: 8 November 2026
 
-UX item D3 adds `estimate` to `GET /executions/{id}`. `api-execution-estimate.sql` runs only while the execution has started and not ended; it averages the exact identity's five latest visible successes that ended by the target's start, as History does. Connection-local sources as in C1; one diagnostic and 10 warm samples per case:
-
-| Executions | Source rows read / logical reads | Warm median ms | First compile ms |
-| --- | --- | --- | --- |
-| 2,000 | 2,001 / 31 | 0.8–1.5 | 29–40 |
-| 20,000 | 20,001 / 246 | 7.8–16.4 | 198–241 |
-| 100,000 | 100,001 / 1,203 | 51–69 | 389–469 |
-
-The TOP (5) reads every visible execution once whatever it finds, because no index covers names or end times; it is the detail page's only catalog-size read. No spill, no `RECOMPILE`. Since C4 it is cached with the list estimates. On the real views every estimate equals a Python oracle (12 with samples). Evidence: `.local/reports/backend/20261108-c3-detail-estimate/`. Reader identity and representative volume NOT RUN.
+UX D3 (`9090b0c`) adds a detail estimate only after start and before end. `api-execution-estimate.sql` averages the exact identity's five latest visible successes ending by the target's start, as History does. On the C1 connection-local fixture at 2,000/20,000/100,000 executions, the TOP (5) reads the visible source once because no index covers names or end times. This is the only catalog-size read for detail. At 100,000 the query reads 100,001 rows / 1,203 logical reads, with warm medians of 51–69 ms and first compiles of 389–469 ms. No spill or `RECOMPILE`. Detail and list share the estimate cache. Every real-catalog estimate matched the Python oracle (12 with samples). Reader identity and representative volume NOT RUN. Evidence is in `.local/reports/backend/20261108-c3-detail-estimate/`.
 
 ### C1 package filter SQL work: 8 November 2026
 
-UX item O3 adds an exact `package` parameter to `/executions`, `/metrics/summary` and `/metrics/timeline`: each of the six cohort batches gains `@package nvarchar(260)` and `(@package IS NULL OR e.package_name = @package)`, compared under the catalog collation. Connection-local sources clustered on ID, with no name or creation-time index; 15 days, 50 packages (one on every second row, `Rare.dtsx` on 0.1 %):
+UX O3 (`d4ffa47`) adds exact `package` to `/executions`, `/metrics/summary` and `/metrics/timeline`. Each of the six cohort batches gains `@package nvarchar(260)` and `(@package IS NULL OR e.package_name = @package)`, compared under the catalog collation. The 2,000/20,000/100,000-row fixture is clustered on ID, with no name or creation-time index, across 15 days and 50 packages (one on every second row, `Rare.dtsx` on 0.1 %).
 
 | Selection | Fence rows read | ID page rows read (returned) | Summary and timeline |
 | --- | --- | --- | --- |
 | None | 2 | 51 | every row |
 | Common package (50 %) | 3 | 101 | every row |
-| Rare package (0.1 %) | 994 | 1,007 (2) / 19,007 (20) / 50,001 (51) at 2,000 / 20,000 / 100,000 | every row |
+| Rare package (0.1 %), 100,000 | 994 | 50,001 (51) | every row |
 | Absent package | every row (no page query) | — | every row |
 | Rare package, narrow window, 100,000 | 994 | 99,007 (10) | every row |
 
@@ -328,17 +239,9 @@ The filter cannot seek, so a selective or absent package reads in descending ID 
 
 ### P5.1b change-detection SQL work: 7 November 2026
 
-The detector anchors to operation IDs: `catalog.operations` gives the mark and each poll's window of at most 201 new IDs, and executions are looked up per listed ID. Seeds are bounded by the mark they take and read committed IDs before active executions. Connection-local sources at 2,000 / 20,000 / 100,000 executions, every third operation ID a deployment, the newest 256 active and 256 ID gaps near the top; inputs asserted before measuring; one actual-plan diagnostic and 30 warm samples (round 4, after three reviews):
+`ecc5324` anchors the detector to operation IDs. `catalog.operations` gives the mark and each poll's window of at most 201 new IDs. The poll looks up executions per listed ID. A seed is bounded by its mark and reads committed IDs before active executions. Round 4 used connection-local sources of 2,000/20,000/100,000 executions, every third operation a deployment, the newest 256 executions active and 256 nearby gaps (fixture inputs asserted, one actual-plan diagnostic and 30 warm samples per case).
 
-| Case | Execution rows read / logical reads at 2,000 · 20,000 · 100,000 | Median ms at 100,000 |
-| --- | --- | --- |
-| Seed | 2,000 / 22 · 20,000 / 199 · 100,000 / 986 | 47 |
-| Seed with 256 carried gaps | as above, plus 256 keyed lookups on operations | 54 |
-| Poll, nothing new, nothing tracked | 0 at every size | 7 |
-| Poll, 50 tracked | 50 / 100 · 50 / 100 · 50 / 150 | 9 |
-| Poll, 512 tracked | 256 / 983 · 256 / 983 · 256 / 1,454 | 21 |
-| Poll, full 201-ID window | 201 / 580 · 201 / 580 · 201 / 852 | 18 |
-| Poll after 10,000 deployments above the last execution | operations 201 / 2, executions 50 / 753 | 10 |
+At 100,000, the seed reads 100,000 execution rows / 986 logical reads (47 ms median). Carrying 256 gaps adds 256 keyed operation lookups (54 ms median). An idle poll reads zero execution rows at every size. At 100,000, 50 tracked IDs read 50 rows / 150 logical reads, 512 tracked IDs read 256 rows / 1,454 logical reads (983 reads at 20,000), and the full 201-ID window reads 201 rows / 852 logical reads. After 10,000 deployments above the last execution, the bounded poll reads 201 operation rows / 2 logical reads and 50 execution rows / 753 logical reads.
 
 No poll scans: the work is one keyed lookup per window or tracked ID. A plain join was cheaper on small catalogs (22 reads for 512 tracked IDs) but grew with the catalog, so the per-ID form was kept for a background poll. The seed reads every execution up to the mark once (no status index) and runs only at start, after a resync and while the state is incomplete. On the real views polls used only seeks; two concurrent-writer native tests pass, and a fixture run was reported within about a second of each change. Evidence: `.local/reports/backend/20261107-p51-change-detection/`. Reader-identity plans, representative volume and concurrent load NOT RUN.
 
@@ -361,11 +264,11 @@ The maximum-text Events fixture returns about 45 MB per 200-row page, 6,516 DOM 
 
 ### Review replay: 17 October 2026
 
-Revision `9bd7a9c` (baseline `36b48f8`): the full suite (341 tests) and the native combined replay (1,249 assertions, 118 schema responses, 171 queries over all 14 operations in administrator, normal and restricted contexts) pass, with 82 successes, 12 capability denials, 3 cursor policy failures, 20 hidden/absent results and one deliberate timeout; readiness recovered. Eight native logging-conversion cases pass, and 51 retained page plans keep ordinary pages at 51/201 candidates. Evidence: `.local/backend-validation/runs/c8-acceptance-20261017T010821473592Z/` and `.local/reports/reviews/20261017-stage-c/`. In-process WSGI and SQL impersonation only.
+At `9bd7a9c` (baseline `36b48f8`), the full suite (341 tests) and combined native replay pass (1,249 assertions, 118 schema responses, 171 queries over 14 operations). The responses were 82 successes, 12 capability denials, 3 cursor-policy failures, 20 hidden or absent results and one deliberate timeout, after which readiness recovered. Eight native logging-conversion cases pass and 51 retained plans keep ordinary pages at 51/201 candidates. In-process WSGI used SQL impersonation for the administrator, normal and restricted contexts. Evidence is in `.local/backend-validation/runs/c8-acceptance-20261017T010821473592Z/` and `.local/reports/reviews/20261017-stage-c/`.
 
 ### SQL remedies replay: 17 October 2026
 
-After C8.2b.3, 341 database-free tests and the three native SQL tests pass, and the combined replay again passes 1,249 assertions / 118 responses / 171 queries with the same status split. Evidence: `.local/backend-validation/runs/c8-acceptance-20261017T103153811074Z/` and `.local/reports/backend/20261017-sql-remedies/`.
+After C8.2b.3 (`ce8d04e`), 341 database-free tests and three native SQL tests pass. The combined replay passed with the [earlier run's](#review-replay-17-october-2026) counts, status split and impersonation scope. Evidence is in `.local/backend-validation/runs/c8-acceptance-20261017T103153811074Z/` and `.local/reports/backend/20261017-sql-remedies/`.
 
 ### Retained evidence
 
