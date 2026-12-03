@@ -344,7 +344,7 @@ test('visibility listener performs one return refresh and is removed with the ov
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const dom = overviewDOM();
   let calls = 0;
-  const view = mountOverview(dom.root, { metadata: settings, appBase: '/app/',
+  const view = mountOverview(dom.root, { metadata: settings, appBase: '/app/', monotonicNow: () => Date.now(),
     api: { get: async resource => { calls += 1; return resource === 'executions' ? page([item('3')]) : summary(); } } });
   await view.apply(defaultSelection(settings));
   dom.document.visibilityState = 'hidden';

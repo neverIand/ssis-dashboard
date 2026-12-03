@@ -13,7 +13,7 @@ import { inlineStatus, modified, pollingButton } from './ui.js';
 import { readHistoryReturn } from './history-navigation.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
 
-export function mountDetail(root, { api, metadata, executionId, appBase }) {
+export function mountDetail(root, { api, metadata, executionId, appBase, monotonicNow }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -157,7 +157,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase }) {
     firstErrorLink.href = detailFragment({ tab: 'events', kind: 'errors' }, metadata);
     firstErrorMessage.textContent = earliestError.excerpt;
   }
-  const loader = createDetailLoader({ api, metadata, executionId, autoRefresh: !autoPaused,
+  const loader = createDetailLoader({ api, metadata, executionId, monotonicNow, autoRefresh: !autoPaused,
     initialTab: readDetailFragment(window.location.hash, metadata) ?? {},
     visible: document.visibilityState !== 'hidden', publish(state) {
     const currentPosition = rendered !== null ? position() : null;

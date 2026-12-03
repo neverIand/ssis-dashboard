@@ -132,6 +132,28 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - simplified round 4 accepted it, so the client is committed (`a9afa12`). Its one P4 is fixed at the user's request: after a 403 stop, a tab whose term lock was refused and that later led relayed reason `closed` instead of `forbidden`. A failed takeover now keeps the reason of the fallback it inherited. Test: "a refused takeover keeps the reason of the fallback it inherited, a stop included"; 54 tests, 49 behaviours; Node 735;
       - Codex accepted that fix with no further finding (`review-s5.md`).
 
+  - **P5.3e, 3 December: refresh owners, planned in two parts.**
+    - **e1, the refresh loop and its owners (committed).** `createRefreshLoop` takes a frame as a refresh request, and the owners report their full reads explicitly (`begin()` when one starts, `complete(mark)` when it succeeds):
+      - a successful full read serves the frames counted when it began and confirms the stream token taken then; a partial, replaced, abandoned or failed read serves nothing (a summary retry, a timeline read, a detail section, History's `clear()`);
+      - a frame not yet served makes the next refresh due at once, after the one in flight, unless a failure's backoff holds it; nothing runs while paused, hidden, blocked or ineligible;
+      - while the stream covers the page and it shows no row that has not ended, the wait after a successful refresh is the 5-minute calibration (budget 14); losing coverage brings the 30 s interval back at once, and a failure retries on the 30 s backoff;
+      - Overview and History ask for a refresh on every frame; a detail page on a `resync`, or on a `changes` frame that is anonymous or names its execution, and an ended execution is not eligible.
+
+      Validation: Node tests and mutations.
+
+      Review: Codex gpt-6.2-sol at max effort (`.local/reports/reviews/20261203-p53e1-sol/`); evidence in `.local/reports/frontend/20261203-p53e1-refresh-loop/`.
+      - Rounds 1–5 each found timing or bookkeeping gaps, all fixed and tested. The main redesign came in round 2: owners report full reads explicitly.
+      - Round 5 still requested changes. The user asked for its three findings to be fixed and for one more round: a cancelled read no longer stretches the wait (`abandon()`), a stream change always re-plans a refresh not yet due, and lifting a block is tested.
+      - Round 6 confirmed those and found one more P3: re-planning rebuilt a timer even when its due time was unchanged, so a wall-clock jump could stretch a backoff. `plan()` now keeps such a timer, and a test checks it.
+      - The user asked for one more round. Round 7 confirmed that fix and found that the loop times everything with the wall clock (`Date.now()`), as it did before e1. A system clock jump therefore moves a refresh: one due at 30 s ran at 300 s or 150 s in the probes, and a resume could slip too. In-page durations and deadlines should use the monotonic clock, as the stream already does.
+      - The user chose the monotonic clock and one more round: the loop now takes `now` (the page's `performance.now()`), the owners pass `monotonicNow`, and tests on Node's mocked timers inject that clock.
+      - Round 8 accepted e1. Its one P4 asked for a test of the default clock, which was added (a stubbed `performance.now()`).
+      - Node 776 pass; 68 mutations, each caught. Real browser timer throttling is not measured here; e2's browser checks and P5.3f cover the pages.
+    - **e2, the pages.** Each document opens one stream (`createChangeStream`) when `/meta` reports `change_stream`, passes it to its owner and disposes of it with the page. Each status line shows the connection state (connecting, live, reconnecting, polling with its reason).
+
+      Validation: Node DOM tests, the size budget, and in-app browser checks on `runserver.py` with the detector against the local SSISDB.
+    - Left to P5.3f: budgets 1–2 and 17–18, the 1/6/7-tab capacity cases and the transport cases.
+
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
 - [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):

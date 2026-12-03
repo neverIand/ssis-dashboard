@@ -19,7 +19,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(t, get, options = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const states = [], calls = [], settings = metadata();
-  const owner = createOverview({ metadata: settings, pollIntervalMs: 1000, maxPollIntervalMs: 10000,
+  const owner = createOverview({ metadata: settings, pollIntervalMs: 1000, maxPollIntervalMs: 10000, monotonicNow: () => Date.now(),
     ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } },
     publish: state => states.push(state) });

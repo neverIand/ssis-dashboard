@@ -13,7 +13,8 @@ const display = createDisplay({ timeZone: 'Europe/London' });
 const query = { sort: 'started_at', direction: 'asc', limit: 50 };
 function setup(t, get, options = {}) {
   const states = [], calls = [];
-  const owner = createDetailLoader({ metadata: metadata(), executionId: '17', autoRefresh: false, ...options,
+  const owner = createDetailLoader({ metadata: metadata(), executionId: '17', autoRefresh: false, monotonicNow: () => Date.now(),
+    ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } },
     publish: state => states.push(state) });
   t.after(() => owner.dispose());

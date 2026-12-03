@@ -105,7 +105,7 @@ export function readSummary(response, page, metadata, display) {
 
 export function createOverview({ api, metadata, publish, timeoutMs = 30000,
   autoRefresh = true, visible = true, pollIntervalMs = 30000, maxPollIntervalMs = 300000,
-  serverTime = null, monotonicNow }) {
+  serverTime = null, monotonicNow, stream = null }) {
   const display = createDisplay({ timeZone: metadata.display_timezone });
   const clock = createServerClock(serverTime, monotonicNow);
   let state = { phase: 'idle', selection: null, page: null, summary: null, error: null, notice: '',
@@ -121,6 +121,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
   // timelineFor is the serial of the list page the kept timeline was read for, so no old page is held.
   // failedRefresh remembers that the failed list read belonged to a refresh, through an expired-cursor fallback.
   let timelineAfter = 'ready', timelineFor = null, pageSerial = 0, refreshCycle = false, failedRefresh = false;
+  // The full read whose last step is the timeline read in flight, if any (P5.3e).
+  let timelineCycle = null;
   // The bounds the latest list read sent, for the range editor until its page arrives.
   let requested = null;
   const busy = () => ['loading-list', 'loading-summary', 'loading-timeline'].includes(state.phase);
@@ -131,7 +133,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       hasNext: !busy() && Boolean(state.page?.meta.has_more) });
   };
   const loop = createRefreshLoop({ refresh, publish: show, paused: !autoRefresh, visible,
-    intervalMs: pollIntervalMs, maxIntervalMs: maxPollIntervalMs });
+    intervalMs: pollIntervalMs, maxIntervalMs: maxPollIntervalMs, stream, now: monotonicNow });
   const emit = (changes) => {
     if ('page' in changes && changes.page !== state.page) pageSerial++;
     state = { ...state, ...changes };
@@ -140,7 +142,9 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     const errors = [state.error, state.timeline.open ? state.timeline.error : null].filter(Boolean);
     show(loop.update({ busy: busy(), eligible: state.selection !== null,
       failed: errors.length > 0,
-      retryable: errors.every(transient) }));
+      retryable: errors.every(transient),
+      // A row that has not ended keeps the timed refresh: the stream reports no counts or times inside it.
+      active: state.page?.data.some(row => row.ended_at === null) ?? true }));
   };
 
   function remember() {
@@ -179,7 +183,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     }
   }
 
-  async function summary(current, selection, page) {
+  async function summary(current, selection, page, cycle = null) {
     // Carried counts cover the list's load only; counts of another window never stand beside the new page.
     const previous = state.summary?.meta.from === page.meta.from && state.summary?.meta.to === page.meta.to
       ? state.summary : null;
@@ -193,7 +197,9 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       const response = await request('metrics/summary', { folder: selection.folder, project: selection.project, package: selection.package,
         from: page.meta.from, to: page.meta.to });
       if (disposed || current !== generation) return;
-      emit({ phase: state.timeline.open ? 'loading-summary' : 'ready', summary: readSummary(response, page, metadata, display),
+      const counts = readSummary(response, page, metadata, display);
+      if (cycle && !state.timeline.open) loop.complete(cycle);
+      emit({ phase: state.timeline.open ? 'loading-summary' : 'ready', summary: counts,
         summaryStale: false });
     } catch (error) {
       if (!disposed && current === generation) {
@@ -209,21 +215,24 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
         }
       }
     }
-    if (!disposed && current === generation && state.timeline.open) await timeline(current,selection,page,afterPhase);
+    if (!disposed && current === generation && state.timeline.open) await timeline(current,selection,page,afterPhase,cycle);
   }
 
-  async function timeline(current,selection,page,afterPhase = state.phase === 'summary-error' ? 'summary-error' : 'ready') {
+  async function timeline(current,selection,page,afterPhase = state.phase === 'summary-error' ? 'summary-error' : 'ready',
+    cycle = null) {
     // A window longer than the hour-bucket cap falls back to Day instead of requesting a certain 400.
     if (state.timeline.bucket === 'hour' && !hourBucketsFit(page,metadata)) state = {...state,timeline:{...state.timeline,bucket:'day'}};
     const {bucket} = state.timeline, scope = timelineScope(selection,page);
     const previous = state.timeline.scope === scope && state.timeline.page?.meta.bucket === bucket ? state.timeline.page : null;
     timelineAfter = afterPhase;
+    timelineCycle = cycle;
     emit({phase:'loading-timeline', timeline:{...state.timeline, page:previous, scope, error:null, stale:previous !== null}});
     try {
       const response = await request('metrics/timeline',timelineParams(selection,page,bucket));
       if (disposed || current !== generation) return;
       const result = readTimeline(response,selection,page,bucket,metadata,display);
       timelineFor = state.page === page ? pageSerial : null;
+      if (cycle && afterPhase === 'ready') loop.complete(cycle);
       emit({phase:afterPhase,timeline:{...state.timeline,page:result,error:null,stale:false}});
     } catch (error) {
       if (disposed || current !== generation) return;
@@ -235,7 +244,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     }
   }
 
-  async function load(index, { notice = '', operation = 'page', carrySummary = false } = {}) {
+  async function load(index, { notice = '', operation = 'page', carrySummary = false, cycle = loop.begin() } = {}) {
     const previousPage = operation === 'refresh' ? state.page : null;
     requested = null;
     // Counts cover all statuses of the scope and window, so a status, sort or size change keeps them on view while reloading.
@@ -270,14 +279,14 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
         cohort: { from: page.meta.from, to: page.meta.to, as_of: page.meta.as_of, upper_id: page.meta.upper_id } };
       if (page.meta.has_more) context.entries.push(page.meta.next_cursor);
       remember();
-      await summary(current, selection, page);
+      await summary(current, selection, page, cycle);
     } catch (error) {
       if (disposed || current !== generation) return;
       if (cursor !== null && ['invalid_cursor', 'cursor_expired'].includes(error.code)) {
         contexts.delete(key(selection));
         context = { entries: [null], index: 0, cohort: null };
         // This fallback has no cursor, so a second failure cannot reset again.
-        return load(0, { notice: 'The page link expired or is no longer valid. Reset to page one.', carrySummary });
+        return load(0, { notice: 'The page link expired or is no longer valid. Reset to page one.', carrySummary, cycle });
       }
       if ([401, 403].includes(error.status)) denied();
       const keep = transient(error) && previousPage !== null;
@@ -326,14 +335,21 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
   function toggleTimeline() {
     if (disposed || !state.page) return;
     const open = !state.timeline.open;
-    if (!open && state.phase === 'loading-timeline') { cancel(); state = {...state,phase:timelineAfter}; }
+    if (!open && state.phase === 'loading-timeline') {
+      cancel();
+      loop.abandon();
+      state = {...state,phase:timelineAfter};
+      // The list and the counts were read; closing the chart leaves nothing of this full read unread.
+      if (timelineCycle && timelineAfter === 'ready') loop.complete(timelineCycle);
+    }
+    timelineCycle = null;
     // Hiding keeps a same-scope chart; reopening shows it at once and reads again only if the list moved on meanwhile.
     const kept = state.timeline.scope === timelineScope(state.selection,state.page) ? state.timeline.page : null;
     const current = kept !== null && timelineFor === pageSerial && !state.pageStale && !state.timeline.stale
       && state.timeline.error === null;
     state = {...state,timeline:{...state.timeline,open,page:kept,scope:kept ? state.timeline.scope : null,
       error:kept ? state.timeline.error : null,stale:kept !== null && !current}};
-    if (!open && !state.error) loop.reset();
+    if (!open && !state.error) loop.clearBackoff();
     emit({});
     // retryTimeline refreshes the list first when the list itself is stale.
     if (open && !busy() && !current) return retryTimeline();
@@ -358,6 +374,9 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       return retryTimeline();
     },
     setVisible: loop.setVisible,
+    // A frame from the change stream asks for a refresh; any frame it delivers may change this page or its counts.
+    request: () => loop.request(),
+    streamChanged: () => loop.streamChanged(),
     togglePolling: () => loop.togglePaused(),
     next() {
       if (!disposed && !busy() && state.page?.meta.has_more) return load(context.index + 1);

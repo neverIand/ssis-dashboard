@@ -12,7 +12,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(t, get, options = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const states = [], calls = [];
-  const owner = createDetailLoader({ executionId: '17', metadata: metadata(),
+  const owner = createDetailLoader({ executionId: '17', metadata: metadata(), monotonicNow: () => Date.now(),
     pollIntervalMs: 1000, maxPollIntervalMs: 10000, ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } },
     publish: state => states.push(state) });
@@ -91,7 +91,7 @@ test('denial, absence and malformed responses clear protected data and stop auto
   for (const status of [401, 403, 404, 'invalid']) {
     const states = [];
     let attempts = 0;
-    const owner = createDetailLoader({ executionId: '17', metadata: metadata(), pollIntervalMs: 1000,
+    const owner = createDetailLoader({ executionId: '17', metadata: metadata(), monotonicNow: () => Date.now(), pollIntervalMs: 1000,
       api: { async get() {
         if (++attempts === 1) return runningDetailResponse('17');
         if (status === 'invalid') return runningDetailResponse('18');
@@ -133,7 +133,7 @@ test('late A success or denial cannot overwrite B, including A to B to A navigat
 
 function setupRace(t, get) {
   const states = [], calls = [];
-  const owner = createDetailLoader({ executionId: '17', metadata: metadata(),
+  const owner = createDetailLoader({ executionId: '17', metadata: metadata(), monotonicNow: () => Date.now(),
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } },
     publish: state => states.push(state) });
   t.after(() => owner.dispose());

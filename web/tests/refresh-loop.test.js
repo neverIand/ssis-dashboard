@@ -2,18 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRefreshLoop } from '../src/refresh-loop.js';
 
+// A fake owner. A full read takes its mark when it starts from idle and completes it when it succeeds; a partial read
+// (a summary retry, a section) takes none.
 function setup(t, options = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
-  let calls = 0;
-  const refresh = () => {
-    calls += 1;
+  let calls = 0, mark = null;
+  const start = () => {
+    mark ??= loop.begin();
     loop.update({ busy: true, eligible: true });
   };
-  const loop = createRefreshLoop({ publish: () => {}, ...options, refresh });
+  const refresh = () => {
+    calls += 1;
+    start();
+  };
+  const loop = createRefreshLoop({ publish: () => {}, now: () => Date.now(), ...options, refresh });
   t.after(() => loop.dispose());
-  const start = () => loop.update({ busy: true, eligible: true });
-  const finish = (changes = {}) => loop.update({ busy: false, eligible: true, ...changes });
-  return { loop, start, finish, refresh, get calls() { return calls; } };
+  const partial = () => loop.update({ busy: true, eligible: true });
+  const finish = ({ partial: part = false, ...changes } = {}) => {
+    if (mark && !part && !changes.failed) loop.complete(mark);
+    mark = null;
+    return loop.update({ busy: false, eligible: true, ...changes });
+  };
+  return { loop, start, partial, finish, refresh, get calls() { return calls; } };
 }
 
 test('one poll waits at least 30 seconds after completion and never overlaps slow work', t => {
@@ -295,4 +305,414 @@ test('reset retains user pause, invalid selection cancels work, and disposal pre
   run.loop.setPaused(false);
   t.mock.timers.tick(900000);
   assert.equal(run.calls, 0);
+});
+
+// A change stream as the loop sees it (P5.3e): its state, its current token and confirm(). Confirming publishes,
+// which the page passes back to the loop as streamChanged().
+function fakeStream() {
+  return {
+    phase: 'live', current: 'c.1/0/1', covered: false, confirmed: [], loop: null,
+    snapshot() { return { phase: this.phase, covered: this.covered }; },
+    token() { return this.phase === 'live' ? this.current : null; },
+    confirm(value) {
+      this.confirmed.push(value);
+      if (value === null || value !== this.token()) return false;
+      this.covered = true;
+      this.loop.streamChanged();
+      return true;
+    },
+    drop() {
+      this.phase = 'polling';
+      this.covered = false;
+      this.loop.streamChanged();
+    },
+    regain() {
+      this.phase = 'live';
+      this.covered = true;
+      this.loop.streamChanged();
+    },
+  };
+}
+
+function live(t, options = {}) {
+  const stream = fakeStream();
+  const run = setup(t, { stream, ...options });
+  stream.loop = run.loop;
+  return { ...run, stream, get calls() { return run.calls; } };
+}
+
+test('a frame refreshes at once, and frames during a refresh bring exactly one more afterwards', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  run.loop.request();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+  run.loop.request();
+  run.loop.request();
+  run.loop.request();
+  t.mock.timers.tick(1000);
+  assert.equal(run.calls, 1, 'nothing overlaps the refresh in flight');
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2, 'one coalesced refresh');
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2);
+  assert.equal(run.loop.snapshot().nextAt, 31000);
+});
+
+test('a frame during the first load brings one refresh after it', t => {
+  const run = setup(t);
+  run.start();
+  run.loop.request();
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+});
+
+test('a partial or abandoned read serves no frame, so a full refresh follows it at once', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  t.mock.timers.tick(1000);
+  run.partial();                           // a summary retry or a section read
+  run.loop.request();
+  run.finish({ partial: true });
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'the frame still asks for a full refresh');
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+  run.partial();
+  run.loop.request();
+  run.loop.update({ busy: false, eligible: false });   // a read abandoned as its scope was cleared
+  run.loop.update({ busy: false, eligible: true });
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2);
+});
+
+test('a failed refresh keeps the frame pending, and frames never bypass the backoff', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  run.loop.request();
+  t.mock.timers.tick(0);
+  run.loop.request();                      // during the refresh, which then fails
+  run.finish({ failed: true });
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'no refresh before the backoff');
+  run.loop.request();
+  t.mock.timers.tick(29999);
+  assert.equal(run.calls, 1);
+  t.mock.timers.tick(1);
+  assert.equal(run.calls, 2, 'the retry serves the frames');
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2, 'the retry started after every frame, so none is pending');
+});
+
+test('frames start nothing while paused, hidden, blocked or ineligible', t => {
+  const run = setup(t);
+  run.loop.request();                      // before the first load, which serves it
+  run.start();
+  run.finish();
+  run.loop.setPaused(true);
+  run.loop.request();
+  assert.equal(run.loop.snapshot().nextAt, null, 'a paused page shows no refresh due');
+  run.loop.setVisible(false);
+  run.loop.request();
+  assert.equal(run.loop.snapshot().nextAt, null);
+  t.mock.timers.tick(60000);
+  assert.equal(run.calls, 0);
+  run.loop.setVisible(true);
+  run.loop.setPaused(false);
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'resuming refreshes once');
+  run.finish({ failed: true, retryable: false });
+  run.loop.request();
+  t.mock.timers.tick(600000);
+  assert.equal(run.calls, 1, 'blocked');
+  run.loop.update({ busy: false, eligible: false });
+  run.loop.request();
+  t.mock.timers.tick(600000);
+  assert.equal(run.calls, 1, 'ineligible');
+});
+
+test('reset keeps a frame that arrived during a refresh', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  run.loop.request();
+  t.mock.timers.tick(0);
+  run.loop.request();
+  run.loop.reset();                        // a section changed meanwhile
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2);
+});
+
+test('a due frame stays due when coverage changes, the tab returns or the owner resets while idle', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });
+  t.mock.timers.tick(1000);
+  run.stream.drop();
+  run.loop.request();
+  assert.equal(run.loop.snapshot().nextAt, 1000);
+  run.stream.regain();                     // the calibration applies again, but the frame is due now
+  assert.equal(run.loop.snapshot().nextAt, 1000);
+  run.loop.setVisible(false);
+  run.loop.setVisible(true);
+  assert.equal(run.loop.snapshot().nextAt, 1000);
+  run.loop.reset();
+  run.loop.update({ busy: false, eligible: true });
+  assert.equal(run.loop.snapshot().nextAt, 1000);
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+});
+
+test('a full read confirms the token taken when it began; a failed read confirms nothing', t => {
+  const run = live(t);
+  run.start();
+  run.stream.current = 'c.1/1/1';         // an error on the connection while the read runs
+  run.finish();
+  assert.deepEqual(run.stream.confirmed, ['c.1/0/1']);
+  assert.equal(run.stream.covered, false);
+  run.loop.request();
+  t.mock.timers.tick(0);
+  run.finish({ failed: true });
+  assert.equal(run.stream.confirmed.length, 1, 'a failed read confirms nothing');
+  t.mock.timers.tick(30000);
+  run.finish();
+  assert.deepEqual(run.stream.confirmed, ['c.1/0/1', 'c.1/1/1']);
+  assert.equal(run.stream.covered, true);
+  run.partial();
+  run.finish({ partial: true });
+  assert.equal(run.stream.confirmed.length, 2, 'a partial read confirms nothing');
+});
+
+test('confirming publishes nothing by itself; the owner publishes the update it makes next', t => {
+  let published = 0;
+  const run = live(t, { publish: () => { published += 1; } });
+  run.start();
+  run.finish({ active: false });
+  assert.equal(run.stream.covered, true);
+  assert.equal(published, 0);
+  assert.equal(run.loop.snapshot().nextAt, 300000);
+  run.stream.drop();
+  assert.equal(published, 1, 'a change of the stream itself is published');
+});
+
+test('while covered, a page with no active row waits the calibration; active rows keep the interval', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });
+  assert.equal(run.stream.covered, true);
+  assert.equal(run.loop.snapshot().delayMs, 300000);
+  assert.equal(run.loop.snapshot().nextAt, 300000);
+  t.mock.timers.tick(299999);
+  assert.equal(run.calls, 0);
+  t.mock.timers.tick(1);
+  assert.equal(run.calls, 1, 'one calibration per 5 minutes');
+  run.finish({ active: true });
+  assert.equal(run.loop.snapshot().delayMs, 30000);
+  assert.equal(run.loop.snapshot().nextAt, 330000);
+});
+
+test('losing coverage brings the interval back at once', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });
+  t.mock.timers.tick(10000);
+  run.stream.drop();
+  assert.equal(run.loop.snapshot().delayMs, 30000);
+  assert.equal(run.loop.snapshot().nextAt, 30000);
+  t.mock.timers.tick(20000);
+  assert.equal(run.calls, 1);
+  run.finish({ active: false });
+  assert.equal(run.loop.snapshot().nextAt, 60000, 'not covered: polling every 30 s');
+  t.mock.timers.tick(100000);
+  run.stream.drop();
+  assert.equal(run.loop.snapshot().nextAt, null, 'busy: the refresh in flight schedules the next');
+});
+
+test('a slow refresh stretches the calibration no further; a failure retries on the backoff', t => {
+  const run = live(t);
+  run.start();
+  t.mock.timers.tick(80000);
+  run.finish({ active: false });
+  assert.equal(run.loop.snapshot().delayMs, 300000, 'not five times the slow refresh');
+  t.mock.timers.tick(300000);
+  assert.equal(run.calls, 1);
+  run.finish({ active: false, failed: true });
+  assert.equal(run.loop.snapshot().delayMs, 30000, 'the backoff, not the calibration');
+  t.mock.timers.tick(30000);
+  assert.equal(run.calls, 2);
+  run.finish({ active: false });
+  assert.equal(run.loop.snapshot().delayMs, 300000);
+});
+
+test('a partial read does not postpone the calibration, which counts from the last full read', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });
+  t.mock.timers.tick(290000);
+  run.partial();
+  t.mock.timers.tick(1000);
+  run.finish({ partial: true, active: false });
+  assert.equal(run.loop.snapshot().nextAt, 300000);
+  run.stream.drop();
+  assert.equal(run.loop.snapshot().nextAt, 321000, 'the interval still counts from the last read of any kind');
+});
+
+test('reset keeps the last full read, so clearing a backoff does not postpone the calibration', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });
+  t.mock.timers.tick(290000);
+  run.partial();                           // a timeline read that fails
+  run.finish({ partial: true, active: false, failed: true });
+  run.loop.reset();                        // closing the timeline clears its backoff
+  run.loop.update({ busy: false, eligible: true, active: false });
+  run.partial();
+  t.mock.timers.tick(1000);
+  run.finish({ partial: true, active: false });
+  assert.equal(run.loop.snapshot().nextAt, 300000);
+});
+
+test('clearing a backoff plans the next refresh as after a success, the calibration included', t => {
+  for (const at of [5000, 290000]) {
+    const run = live(t);
+    run.start();
+    run.finish({ active: false });
+    t.mock.timers.tick(2000);
+    run.partial();                         // a timeline read that fails
+    run.finish({ partial: true, active: false, failed: true });
+    assert.equal(run.loop.snapshot().nextAt, Date.now() + 30000, 'the backoff');
+    t.mock.timers.tick(at - Date.now());
+    run.loop.clearBackoff();               // the failed timeline was closed
+    run.loop.update({ busy: false, eligible: true, active: false });
+    assert.equal(run.loop.snapshot().nextAt, 300000, `closed at ${at} ms`);
+    assert.equal(run.loop.snapshot().failures, 0);
+    run.loop.dispose();
+    t.mock.timers.reset();
+  }
+});
+
+test('an abandoned read does not stretch the next wait', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  t.mock.timers.tick(1000);
+  run.partial();                           // a slow timeline read, closed after 20 s
+  t.mock.timers.tick(20000);
+  run.loop.abandon();
+  run.finish({ partial: true });
+  assert.equal(run.loop.snapshot().nextAt, 51000, 'not five times the abandoned read');
+});
+
+test('a stream change re-plans when the wait counts from another read, but never postpones a due refresh', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ active: false });           // the last full read, at 0
+  t.mock.timers.tick(16000);
+  run.partial();                           // a slow read that fails at 76 s
+  t.mock.timers.tick(60000);
+  run.finish({ partial: true, active: false, failed: true });
+  run.loop.clearBackoff();
+  assert.equal(run.loop.snapshot().nextAt, 300000, 'the calibration, from the full read');
+  run.stream.drop();                       // both waits are 300 s, from different reads
+  assert.equal(run.loop.snapshot().nextAt, 376000);
+  run.loop.setPaused(true);
+  run.loop.setPaused(false);
+  assert.equal(run.loop.snapshot().nextAt, 76000, 'resuming refreshes now');
+  run.stream.regain();
+  assert.equal(run.loop.snapshot().nextAt, 76000, 'and a stream change does not postpone it');
+});
+
+test('clearing a backoff lifts a block, so a pending frame refreshes at once', t => {
+  const run = setup(t);
+  run.start();
+  run.finish();
+  run.partial();
+  run.finish({ partial: true, failed: true, retryable: false });
+  assert.equal(run.loop.snapshot().mode, 'blocked');
+  run.loop.request();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 0);
+  run.loop.clearBackoff();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1);
+});
+
+test('a stream change keeps a timer whose due time is unchanged, so a clock change cannot stretch it', t => {
+  const run = live(t);
+  run.start();
+  run.finish({ failed: true });            // a backoff: the retry is due at 30 s
+  t.mock.timers.tick(10000);
+  const mocked = globalThis.setTimeout;
+  let created = 0;
+  globalThis.setTimeout = (...args) => {
+    created += 1;
+    return mocked(...args);
+  };
+  try {
+    run.stream.drop();                     // nothing about the retry changes
+    run.stream.regain();
+  } finally {
+    globalThis.setTimeout = mocked;
+  }
+  assert.equal(created, 0, 'the retry timer was kept');
+  assert.equal(run.loop.snapshot().nextAt, 30000);
+  t.mock.timers.tick(20000);
+  assert.equal(run.calls, 1);
+});
+
+for (const jump of [360000, -120000]) {
+  test(`a system clock moved by ${jump} ms moves no refresh: the loop reads only its monotonic clock`, t => {
+    let monotonic = 0;
+    const run = live(t, { now: () => monotonic });
+    run.start();
+    run.finish({ active: false });         // covered: the calibration, due at 300 s
+    monotonic += 10000;
+    t.mock.timers.tick(10000);
+    const wall = Date.now;
+    Date.now = () => wall() + jump;        // the system clock moves; the page's monotonic clock does not
+    try {
+      run.stream.drop();                   // polling from the last read: due at 30 s
+      assert.equal(run.loop.snapshot().nextAt, 30000);
+      t.mock.timers.tick(0);
+      assert.equal(run.calls, 0);
+      run.loop.setPaused(true);
+      run.loop.setPaused(false);           // a resume is due now
+      run.stream.regain();
+      assert.equal(run.loop.snapshot().nextAt, 10000, 'and stays due');
+      t.mock.timers.tick(0);
+      assert.equal(run.calls, 1);
+      run.finish({ active: false });
+      assert.equal(run.loop.snapshot().nextAt, 310000);
+    } finally {
+      Date.now = wall;
+    }
+  });
+}
+
+test('by default the loop reads performance.now(), not the wall clock', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const descriptor = Object.getOwnPropertyDescriptor(performance, 'now');
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => 5000 });
+  try {
+    const loop = createRefreshLoop({ publish() {}, refresh() {} });
+    loop.update({ busy: true, eligible: true });
+    loop.update({ busy: false, eligible: true });
+    assert.equal(loop.snapshot().nextAt, 35000, 'performance.now() plus the interval, while Date.now() is 0');
+    loop.dispose();
+  } finally {
+    if (descriptor) Object.defineProperty(performance, 'now', descriptor);
+    else delete performance.now;
+  }
 });

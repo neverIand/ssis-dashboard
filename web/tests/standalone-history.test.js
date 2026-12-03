@@ -18,7 +18,7 @@ const page = (params, changes = {}, rows = [historyRow('5')]) => historyPage(row
 function setup(t, get) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const states = [], calls = [];
-  const owner = createHistoryLoader({ metadata, selection: defaults(), publish: state => states.push(state),
+  const owner = createHistoryLoader({ metadata, selection: defaults(), monotonicNow: () => Date.now(), publish: state => states.push(state),
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(options, calls.length); } } });
   t.after(owner.dispose);
   return { owner, calls, states, get state() { return states.at(-1); } };

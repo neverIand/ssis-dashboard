@@ -6,18 +6,21 @@ import { historySelection } from './history-navigation.js';
 
 const empty = () => ({ open: true, phase: 'idle', page: null, error: null, stale: false, notice: '' });
 
-export function createHistoryLoader({ api, metadata, selection, publish, paused = false, visible = true, timeoutMs = 30000 }) {
+export function createHistoryLoader({ api, metadata, selection, publish, paused = false, visible = true, timeoutMs = 30000,
+  stream = null, monotonicNow }) {
   const display = createDisplay({ timeZone: metadata.display_timezone });
   let query = historySelection(selection, metadata), path = [null], index = 0, cohort = null;
   let active = null, generation = 0, disposed = false, valid = true, refreshing = false, failedRefresh = false;
   let state = empty();
   const notify = () => publish({ ...state, query, busy: active !== null, refreshing: active !== null && refreshing, pageNumber: index + 1,
     hasPrevious: index > 0, hasNext: state.page?.meta.has_more === true, poll: loop.snapshot() });
-  const loop = createRefreshLoop({ paused, visible, refresh: () => run(), publish: notify });
+  const loop = createRefreshLoop({ paused, visible, refresh: () => run(), publish: notify, stream, now: monotonicNow });
   const emit = changes => {
     state = { ...state, ...changes };
     loop.update({ busy: active !== null, eligible: valid, failed: state.error !== null,
-      retryable: state.error === null || retryable(state.error) });
+      retryable: state.error === null || retryable(state.error),
+      // A row that has not ended keeps the timed refresh: the stream reports no counts or times inside it.
+      active: state.page?.data.some(row => row.ended_at === null) ?? true });
     notify();
   };
   function cancel() {
@@ -26,7 +29,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
   }
   async function run(target = index, reset = false) {
     if (disposed || active || !valid) return;
-    const current = ++generation, controller = new AbortController();
+    const current = ++generation, controller = new AbortController(), cycle = loop.begin();
     let timedOut = false, previous = reset ? null : state.page;
     // Retrying a failed refresh is a refresh, even after a failed expired-cursor fallback cleared the page.
     refreshing = !reset && target === index && (state.page !== null || failedRefresh && state.phase === 'error');
@@ -58,6 +61,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
       cohort = { as_of: page.meta.as_of, upper_id: page.meta.upper_id };
       state = { ...state, phase: 'ready', page, error: null, stale: false };
       failedRefresh = false;
+      loop.complete(cycle);
     } catch (error) {
       if (disposed || current !== generation) return;
       const failure = timedOut ? new ApiError('timeout') : error instanceof ApiError ? error : new ApiError('invalid_response');
@@ -82,6 +86,9 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
     previous: () => !active && index > 0 ? run(index - 1, true) : undefined,
     latest() { if (!active) { path = [null]; index = 0; cohort = null; return run(0, true); } },
     setVisible: loop.setVisible,
+    // A frame from the change stream asks for a refresh; any frame it delivers may change this page.
+    request: () => loop.request(),
+    streamChanged: () => loop.streamChanged(),
     togglePolling: () => loop.togglePaused(),
     clear() {
       cancel(); loop.reset(); path = [null]; index = 0; cohort = null; valid = false;

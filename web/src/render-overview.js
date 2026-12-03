@@ -8,7 +8,7 @@ import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
 import { breakableText, inlineStatus, modified, pollingButton } from './ui.js';
 import { mountTableViewport } from './table-viewport.js';
 
-export function mountOverview(root, { api, metadata, appBase, serverTime = null, onSelect = () => {} }) {
+export function mountOverview(root, { api, metadata, appBase, serverTime = null, onSelect = () => {}, monotonicNow }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -212,7 +212,7 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     }
   }
 
-  const owner = createOverview({ api, metadata, serverTime, autoRefresh: !autoPaused,
+  const owner = createOverview({ api, metadata, serverTime, monotonicNow, autoRefresh: !autoPaused,
     visible: document.visibilityState !== 'hidden', publish(state) {
     const page = state.page;
     phase = state.phase;

@@ -19,7 +19,8 @@ const query = { sort: 'message_time', direction: 'asc', limit: 50, kind: 'all', 
 function setup(t, get, options = {}) {
   const calls = [], states = [];
   const owner = createDetailLoader({ api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } },
-    metadata: eventMetadata(), executionId: '17', autoRefresh: false, publish: state => states.push(state), ...options });
+    metadata: eventMetadata(), executionId: '17', autoRefresh: false, monotonicNow: () => Date.now(), publish: state => states.push(state),
+    ...options });
   t.after(() => owner.dispose());
   return { owner, calls, get state() { return states.at(-1); } };
 }

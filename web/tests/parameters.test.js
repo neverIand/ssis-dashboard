@@ -21,7 +21,7 @@ const response = resource => resource.endsWith('/values') ? parameterPage() : re
   : resource.endsWith('/children') ? childPage() : resource.endsWith('/executables') ? executablePage() : detailResponse(resource.split('/')[1]);
 function setup(t, get = async resource => response(resource), options = {}) {
   const calls = [], states = [];
-  const owner = createDetailLoader({ executionId: '17', metadata, autoRefresh: false, ...options,
+  const owner = createDetailLoader({ executionId: '17', metadata, autoRefresh: false, monotonicNow: () => Date.now(), ...options,
     api: { get(resource, options) { calls.push({ resource, ...options }); return get(resource, options); } }, publish: state => states.push(state) });
   t.after(() => owner.dispose()); return { owner, calls, get state() { return states.at(-1); } };
 }

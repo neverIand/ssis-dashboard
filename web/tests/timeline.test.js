@@ -15,7 +15,7 @@ import {overviewPage,timelineBucket,timelineFrom,timelineMetadata,timelinePage,t
 const metadata=timelineMetadata(),selection=changes=>validateSelection({...defaultSelection(metadata),...changes},metadata);
 const display=createDisplay({timeZone:metadata.display_timezone}),flush=()=>new Promise(resolve=>setImmediate(resolve));
 const response=(resource,{params})=>resource==='executions'?overviewPage():resource==='metrics/summary'?timelineSummary():timelinePage(undefined,{bucket:params.bucket,selected_statuses:params.status?.split(',').map(Number)??[]});
-function setup(t,get=async(...args)=>response(...args),options={}){const calls=[],states=[];const owner=createOverview({metadata,autoRefresh:false,...options,api:{get(resource,options){calls.push({resource,...options});return get(resource,options);}},publish:state=>states.push(state)});t.after(owner.dispose);return{owner,calls,states,get state(){return states.at(-1);}};}
+function setup(t,get=async(...args)=>response(...args),options={}){const calls=[],states=[];const owner=createOverview({metadata,autoRefresh:false,monotonicNow:()=>Date.now(),...options,api:{get(resource,options){calls.push({resource,...options});return get(resource,options);}},publish:state=>states.push(state)});t.after(owner.dispose);return{owner,calls,states,get state(){return states.at(-1);}};}
 const click=(dom,key)=>dom.get(key).dispatchEvent(new Event('click'));
 function screen(t,get=async(...args)=>response(...args),options={}){const dom=overviewDOM(),calls=[];const view=mountOverview(dom.root,{metadata,appBase:'/ops/app/',...options,api:{get(resource,options){calls.push({resource,...options});return get(resource,options);}}});t.after(view.dispose);return{...dom,view,calls};}
 

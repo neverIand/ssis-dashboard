@@ -61,7 +61,7 @@ export function readExecutionDetail(response, executionId, display) {
 
 export function createDetailLoader({ api, executionId, metadata, publish, timeoutMs = 30000,
   autoRefresh = true, visible = true, pollIntervalMs = 30000, maxPollIntervalMs = 300000,
-  initialTab = null }) {
+  initialTab = null, stream = null, monotonicNow }) {
   if (executionId === null) throw new TypeError('Missing execution ID.');
   formatId(executionId);
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -95,7 +95,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     hasNext: !busy() && Boolean(state[key].page?.meta.has_more),
   }])) });
   const loop = createRefreshLoop({ refresh: load, publish: show, paused: !autoRefresh, visible,
-    intervalMs: pollIntervalMs, maxIntervalMs: maxPollIntervalMs });
+    intervalMs: pollIntervalMs, maxIntervalMs: maxPollIntervalMs, stream, now: monotonicNow });
   function emit(changes) {
     state = { ...state, ...changes };
     const errors = [state.error, ...keys.filter(key => state[key].open).map(key => state[key].error)].filter(Boolean);
@@ -153,10 +153,12 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
   }
   // A base read that failed after a refresh keeps that kind, so the next Refresh of the same execution turns too.
   let failedRefresh = false;
-  async function run({ base = true, only = null, index, keep = true, pending = [] } = {}) {
+  // A base read is a full read with its own mark. A section read that continues a full read whose section was
+  // cancelled carries that mark (`cycle`): the execution was read, so it completes once the sections left succeed.
+  async function run({ base = true, only = null, index, keep = true, pending = [], cycle: carried = null } = {}) {
     if (disposed || active) return;
-    const current = ++generation, previous = state.response;
-    const job = { controller: null, timer: null, section: null, reset: new Set(),
+    const current = ++generation, previous = state.response, cycle = base ? loop.begin() : carried;
+    const job = { controller: null, timer: null, section: null, reset: new Set(), cycle,
       queue: new Set(only ? [only, ...pending] : base ? keys.filter(key => state[key].open) : pending) };
     active = job;
     const refreshing = base && (previous !== null || failedRefresh);
@@ -181,6 +183,8 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
         if (previous && !sameHistoryIdentity(previous.data, detail.data)) {
           paths.history = emptyPath();
           updateSection('history', { page: null, error: null, stale: false });
+          // An open History of the old package is read again, even when this read was for another section.
+          if (state.history.open) job.queue.add('history');
         }
         // Only a successful base read changes polling eligibility; failures keep it.
         emit({ response: detail, terminal: detail.data.ended_at !== null, stale: false });
@@ -205,6 +209,8 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       }
       if (!disposed && current === generation) {
         if (base) failedRefresh = false;
+        // A full read: the execution and every open section.
+        if (cycle && sectionsRead()) loop.complete(cycle);
         emit({ phase: 'ready', operation: 'refresh', sectionBusy: null, refreshing: false });
       }
     } catch (error) {
@@ -226,27 +232,30 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     }
   }
   function load() { return run(); }
+  const sectionsRead = () => keys.every(key => !state[key].open || state[key].error === null);
   const sectionAction = (key, options = {}) => state.response && state[key].open
     ? run({ ...options, only: key, base: state.phase === 'error' || state.stale }) : undefined;
   function toggleSection(key) {
     if (disposed || !state.response || !allowed(key)) return;
     const open = !state[key].open;
-    let pending = [];
+    let pending = [], cycle = null;
     if (!open) {
       active?.queue.delete(key);
       if (active?.section === key) {
         pending = [...active.queue];
+        cycle = active.cycle;
         cancel();
         state = { ...state, phase: 'ready', sectionBusy: null };
       }
     }
     updateSection(key, { open, page: null, error: null, stale: false, phase: open ? 'loading' : 'idle', notice: '' });
+    if (cycle && !pending.length && sectionsRead()) loop.complete(cycle);
     if (!open) loop.reset();
     emit({});
     if (open) {
       if (active) active.queue.add(key);
       else return sectionAction(key, { keep: false });
-    } else if (pending.length) return run({ base: false, pending });
+    } else if (pending.length) return run({ base: false, pending, cycle });
   }
   function orderSection(key, changes) {
     if (disposed || active || !state.response || !state[key].open) return;
@@ -270,16 +279,16 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     if (active && (active.section === key || active.queue.has(key)) && paths[key].index === 0
         && Object.keys({ ...previous, ...query }).every(name => query[name] === previous[name])) return;
     const needsBase = state.phase === 'error' || state.stale;
-    let pending = [];
+    let pending = [], cycle = null;
     if (active?.section === key) {
-      pending = [...active.queue]; cancel();
+      pending = [...active.queue]; cycle = active.cycle; cancel();
       state = { ...state, phase: 'ready', sectionBusy: null };
     }
     paths[key] = emptyPath();
     updateSection(key, { query, page: null, error: null, stale: false, notice: '', phase: 'loading' });
     loop.reset(); emit({});
     if (active) { active.queue.add(key); return; }
-    return needsBase ? run() : run({ base: false, only: key, index: 0, keep: false, pending });
+    return needsBase ? run() : run({ base: false, only: key, index: 0, keep: false, pending, cycle });
   }
   function selectTab(target) {
     if (disposed || !tabAllowed(target.tab, metadata)) return;
@@ -291,7 +300,9 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       return key === 'events' && target.kind !== undefined ? applySection(key, { kind: target.kind, q: null }) : undefined;
     }
     const needsBase = state.phase === 'error' || state.stale;
+    let cycle = null;
     if (active?.section) {
+      cycle = active.cycle;
       cancel();
       state = { ...state, phase: 'ready', sectionBusy: null };
     }
@@ -308,7 +319,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     loop.reset();
     if (active) { active.queue.clear(); active.queue.add(key); emit({}); return; }
     emit({});
-    return needsBase ? run() : sectionAction(key, { keep: false });
+    return needsBase ? run() : sectionAction(key, { keep: false, cycle });
   }
   const retry = key => state.phase === 'error' ? load() : sectionAction(key);
   const sectionActions = Object.fromEntries(keys.map(key => [key, {
@@ -337,6 +348,12 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       return load();
     },
     setVisible: loop.setVisible,
+    // A frame from the change stream asks for a refresh when it may concern this execution (P5.2 item 7). An ended
+    // execution is not eligible, so a frame starts nothing for it.
+    request(frame) {
+      if (frame.type === 'resync' || frame.ids === null || frame.ids.includes(state.executionId)) loop.request();
+    },
+    streamChanged: () => loop.streamChanged(),
     togglePolling: () => { if (!state.terminal) loop.togglePaused(); },
     dispose() {
       disposed = true; loop.dispose(); cancel();
