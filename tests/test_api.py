@@ -114,7 +114,7 @@ class APIHTTPTests(unittest.TestCase):
         self.assertEqual(len(data['execution_sorts']), 12)
         self.assertEqual(data['execution_sorts'], self.contract.spec['components']['parameters']['ExecutionSort']['schema']['enum'])
         self.assertEqual(data['capabilities'], {'events': False, 'values': False, 'override_values': False,
-                                                'active_estimates': False})
+                                                'active_estimates': False, 'change_stream': False})
         self.assertEqual(data['limits']['default_range_hours'], 24)
         self.assertEqual([row['code'] for row in data['execution_statuses']], list(range(1, 10)))
         self.connect.assert_not_called()
@@ -381,7 +381,7 @@ class APIConfigurationTests(unittest.TestCase):
         second = create_app({'LOG_LEVEL': 'ERROR'})
         data = first.test_client().get('/api/v1/meta').json['data']
         self.assertEqual(data['capabilities'], {'events': True, 'values': True, 'override_values': True,
-                                                'active_estimates': True})
+                                                'active_estimates': True, 'change_stream': False})
         self.assertFalse(second.test_client().get('/api/v1/meta').json['data']['capabilities']['active_estimates'])
         self.assertEqual(data['display_timezone'], 'UTC')
         self.assertEqual(data['limits']['default_range_hours'], 24)

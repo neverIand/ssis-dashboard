@@ -206,6 +206,15 @@ class EndpointTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_config({**base, **bad})
 
+    def test_meta_reports_the_stream_only_where_it_is_served(self):
+        def flag(app):
+            return app.test_client().get('/api/v1/meta').json['data']['capabilities']['change_stream']
+        self.assertFalse(flag(create_app({})))
+        self.assertFalse(flag(stream_app(enable=False)[0]), 'configured but not served, as under dashboard/wsgi.py')
+        app, _ = stream_app()
+        self.assertTrue(flag(app))
+        self.assertEqual(app.test_client().head('/api/v1/changes').status_code, 200)
+
     def test_admission_comes_first_for_every_method_and_head_and_options_take_no_slot(self):
         app, _ = stream_app()
         client = app.test_client()

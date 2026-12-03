@@ -248,6 +248,7 @@ def enable_stream(app):
     the local harness and tests call this, so a WSGI host such as dashboard/wsgi.py never serves it."""
     if not app.config['CHANGE_STREAM_ENABLED'] or 'change_stream' in app.extensions:
         return False
-    app.extensions['change_stream'] = {'slots': Slots(app.config['CHANGE_STREAM_MAX_STREAMS'])}
+    # The route first: /meta reports the stream from this extension, so a refused registration leaves no flag.
     app.add_url_rule('/api/v1/changes', 'api.changes', changes, methods=['GET'], merge_slashes=False)
+    app.extensions['change_stream'] = {'slots': Slots(app.config['CHANGE_STREAM_MAX_STREAMS'])}
     return True

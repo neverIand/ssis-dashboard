@@ -177,12 +177,17 @@ class WSGIEntryTests(unittest.TestCase):
             "    assert wsgi.app.config['HOUR_SPAN'] == 7, wsgi.app.config['HOUR_SPAN']\n"
             "    assert not detector.running\n"
             "    assert not any(t.name == 'ssis-change-detector' for t in threading.enumerate())\n"
-            "    assert wsgi.app.test_client().get('/healthz').status_code == 200\n"
+            "    client = wsgi.app.test_client()\n"
+            "    assert client.get('/healthz').status_code == 200\n"
+            "    assert wsgi.app.config['CHANGE_STREAM_ENABLED'] is True\n"
+            "    assert client.get('/api/v1/changes').status_code == 404, 'a WSGI host never serves the stream'\n"
+            "    assert client.get('/api/v1/meta').json['data']['capabilities']['change_stream'] is False\n"
             "print('wsgi-ok')\n")
         with tempfile.TemporaryDirectory() as folder:
             config = os.path.join(folder, 'wsgi-test.cfg')
             with open(config, 'w', encoding='utf-8') as handle:
-                handle.write("CHANGE_DETECTION_ENABLED = True\nHOUR_SPAN = 7\nLOG_LEVEL = 'CRITICAL'\n")
+                handle.write("CHANGE_DETECTION_ENABLED = True\nCHANGE_STREAM_ENABLED = True\nHOUR_SPAN = 7\n"
+                             "LOG_LEVEL = 'CRITICAL'\n")
             environment = {**os.environ, 'DASHBOARD_CONFIG': config}
             result = subprocess.run([sys.executable, '-B', '-c', script], cwd=os.path.dirname(os.path.dirname(__file__)),
                                     env=environment, capture_output=True, text=True, timeout=60)

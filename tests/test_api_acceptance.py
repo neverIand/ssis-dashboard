@@ -65,7 +65,8 @@ class APIAcceptanceTests(unittest.TestCase):
             self.assertEqual(response.data, b'')
 
     def test_acceptance_inventory_matches_openapi_schemas_and_documented_routes(self):
-        self.assertEqual(set(OPERATIONS), set(self.contract.spec['paths']))
+        # The change stream is not JSON and has its own acceptance (tests/test_stream.py, P5.2/P5.3 receipts).
+        self.assertEqual(set(OPERATIONS) | {'/api/v1/changes'}, set(self.contract.spec['paths']))
         document = (Path(__file__).resolve().parents[1]/'docs/API_ACCEPTANCE.md').read_text(encoding='utf-8')
         for path, (schema, _) in OPERATIONS.items():
             with self.subTest(path=path):
@@ -149,6 +150,6 @@ class APIAcceptanceTests(unittest.TestCase):
             meta = self.client.get('/api/v1/meta', headers=CLAIMED_IDENTITY)
             self.verify(meta, 'MetaResponse', 200)
             self.assertEqual(meta.json['data']['capabilities'], {'events':False,'values':False,'override_values':False,
-                                                                  'active_estimates':False})
+                                                                  'active_estimates':False,'change_stream':False})
         self.connect.assert_not_called()
         self.assertNotIn('private-', '\n'.join(logged.output))

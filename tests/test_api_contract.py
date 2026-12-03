@@ -16,8 +16,25 @@ STAGE_C_PATHS = {
     '/api/v1/metrics/summary', '/api/v1/metrics/timeline', '/api/v1/executions',
     '/api/v1/executions/{id}', '/api/v1/executions/{id}/executables',
     '/api/v1/executions/{id}/children', '/api/v1/executions/{id}/events',
-    '/api/v1/executions/{id}/values', '/api/v1/history', '/healthz', '/readyz',
+    '/api/v1/executions/{id}/values', '/api/v1/history', '/healthz', '/readyz', '/api/v1/changes',
 }
+STREAM = '/api/v1/changes'
+
+
+def server_sent_events(text):
+    """Each blank-line-terminated block of a text/event-stream example: its fields, with ':' for a comment line.
+    The text must end with a blank line, or its last frame would never be dispatched."""
+    assert text.endswith('\n\n'), 'the last block must end with a blank line'
+    blocks = []
+    for block in text[:-2].split('\n\n'):
+        fields = {}
+        for line in block.split('\n'):
+            name, _, value = line.partition(':')
+            # A browser joins repeated data lines, which would no longer be one JSON object.
+            assert (name or ':') not in fields, f'repeated {name or "comment"} line'
+            fields[name or ':'] = value[1:] if value.startswith(' ') else value
+        blocks.append(fields)
+    return blocks
 
 
 class APIContractTests(unittest.TestCase):
@@ -71,7 +88,8 @@ class APIContractTests(unittest.TestCase):
                 operation = item['get']
                 self.assertIn(operation['x-implementation-status'], {'planned', 'implemented'})
                 self.assertTrue(operation['x-milestone'].startswith('C') or
-                                (path, operation['x-milestone']) in {('/api/v1/server', 'G02'), ('/api/v1/packages', 'F2')})
+                                (path, operation['x-milestone']) in {('/api/v1/server', 'G02'), ('/api/v1/packages', 'F2'),
+                                                                     (STREAM, 'P5.3')})
                 self.assertNotIn('requestBody', operation)
                 operations.append(operation['operationId'])
                 parameters = [self.resolve(p['$ref']) if '$ref' in p else p for p in operation['parameters']]
@@ -108,7 +126,9 @@ class APIContractTests(unittest.TestCase):
                     if '$ref' in response:
                         response = self.resolve(response['$ref'])
                     self.assertTrue({'X-Request-ID', 'Cache-Control'} <= response['headers'].keys())
-                    if status == '200':
+                    if status == '200' and path == STREAM:
+                        self.assertEqual(set(response['content']), {'text/event-stream'})
+                    elif status == '200':
                         media = response['content']['application/json']
                         name = media['schema']['$ref'].split('/')[-1]
                         for example in media['examples'].values():
@@ -117,6 +137,66 @@ class APIContractTests(unittest.TestCase):
                         example = response['content']['application/problem+json']['example']
                         self.validator('Problem').validate(example)
                         self.assertEqual(example['status'], int(status))
+
+    def test_the_change_stream_examples_follow_the_frame_contract(self):
+        operation = self.spec['paths'][STREAM]['get']
+        self.assertEqual(set(operation['responses']), {'200', '400', '403', '404', '405', '500', '503'})
+        capacity = self.resolve(operation['responses']['503']['$ref'])
+        self.assertIn('Retry-After', capacity['headers'])
+        self.assertEqual(capacity['content']['application/problem+json']['example']['code'], 'stream_capacity')
+        media = operation['responses']['200']['content']['text/event-stream']
+        schemas = {event: ref['$ref'].split('/')[-1] for event, ref in media['x-events'].items()}
+        self.assertEqual(set(schemas), {'resync', 'changes', 'stale'})
+        cursor = self.validator('ChangeCursor')
+        expected = {   # each example's blocks in order: a frame by its event, a heartbeat as ':', a retry by its value
+            'lifetime': ['resync', ':', 'changes', 'retry 1000'],
+            'reconnect': ['changes'],
+            'stale': ['retry 30000', 'stale'],
+        }
+        self.assertEqual(set(media['examples']), set(expected))
+        for name, example in media['examples'].items():
+            with self.subTest(example=name):
+                blocks = server_sent_events(example['value'])
+                kinds = []
+                for fields in blocks:
+                    if 'data' in fields:
+                        self.assertLessEqual(set(fields), {'event', 'id', 'data'})
+                        event = fields['event']
+                        self.validator(schemas[event]).validate(json.loads(fields['data']))
+                        if event == 'stale':
+                            self.assertEqual(fields['id'], '', 'stale clears the browser cursor')
+                        else:
+                            cursor.validate(fields['id'])
+                        kinds.append(event)
+                    elif 'retry' in fields:
+                        self.assertEqual(set(fields), {'retry'})
+                        kinds.append('retry ' + fields['retry'])
+                    else:
+                        self.assertEqual(set(fields), {':'})
+                        kinds.append(':')
+                self.assertEqual(kinds, expected[name])
+
+    def test_change_stream_frame_data_rejects_names_and_shapes_outside_the_contract(self):
+        valid = [('ChangeStreamResync', {'reason': reason}) for reason in ('subscribe', 'cursor', 'detector')]
+        valid += [('ChangeStreamChanges', {'ids': ids}) for ids in (None, [], ['42'], [str(i) for i in range(1, 101)])]
+        valid += [('ChangeStreamStale', {'reason': 'detector'}), ('ChangeCursor', '0123456789abcdef:0'),
+                  ('ChangeCursor', '0123456789abcdef:999999999999999999')]
+        for name, value in valid:
+            with self.subTest(valid=name, value=value):
+                self.validator(name).validate(value)
+        invalid = [('ChangeStreamResync', {'reason': 'restart'}), ('ChangeStreamResync', {}),
+                   ('ChangeStreamResync', {'reason': 'cursor', 'cursor': '0123456789abcdef:1'}),
+                   ('ChangeStreamChanges', {'ids': [42]}), ('ChangeStreamChanges', {'ids': ['0']}),
+                   ('ChangeStreamChanges', {'ids': ['42', '42']}), ('ChangeStreamChanges', {}),
+                   ('ChangeStreamChanges', {'ids': [str(i) for i in range(1, 102)]}),
+                   ('ChangeStreamChanges', {'ids': None, 'status': 7}),
+                   ('ChangeStreamStale', {'reason': 'database'}), ('ChangeStreamStale', {'reason': 'detector', 'id': ''}),
+                   ('ChangeCursor', '0123456789ABCDEF:1'), ('ChangeCursor', '0123456789abcdef:'),
+                   ('ChangeCursor', '0123456789abcdef:1\n'),
+                   ('ChangeCursor', '0123456789abcdef:1234567890123456789'), ('ChangeCursor', 'abc:1')]
+        for name, value in invalid:
+            with self.subTest(invalid=name, value=value):
+                self.assertFalse(self.validator(name).is_valid(value))
 
     def test_invalid_ids_timestamps_and_status_selections_are_rejected(self):
         cases = [
@@ -208,6 +288,10 @@ class APIContractTests(unittest.TestCase):
             cases.append(('Estimate', {'method':'mean_last_5_successful', 'sample_count':count,
                                       'duration_seconds':1, 'ended_at':'2026-10-15T11:00:00.0000000Z'}))
         cases.append(('Capabilities', {'events': False, 'values': False, 'override_values': True}))
+        capabilities = deepcopy(self.examples['MetaResponse']['value']['data']['capabilities'])
+        self.validator('Capabilities').validate(capabilities)
+        cases.append(('Capabilities', {key: value for key, value in capabilities.items() if key != 'change_stream'}))
+        cases.append(('Capabilities', {**capabilities, 'change_stream': 'true'}))
         for number, (name, value) in enumerate(cases):
             with self.subTest(case=number, schema=name):
                 self.assertFalse(self.validator(name).is_valid(value))

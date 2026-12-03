@@ -17,7 +17,8 @@
     "events": false,
     "values": false,
     "override_values": false,
-    "active_estimates": false
+    "active_estimates": false,
+    "change_stream": false
    },
    "limits": {
     "default_limit": 50,

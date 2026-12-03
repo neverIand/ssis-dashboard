@@ -5,14 +5,14 @@ info:
   title: ssis-dashboard read-only API
   version: 1.0.0-draft.1
   description: Stage C DRAFT. C1-C7b implement fifteen GET operations and prior-success history estimates. API_CONTRACT.md defines local access, semantic
-    validation, cursor and cross-field rules. No production/shared authentication or stream implementation is claimed.
+    validation, cursor and cross-field rules. GET /api/v1/changes is a development-server stream (P5.3); no
+    production/shared authentication or production stream is claimed.
   license: {name: Apache-2.0, identifier: Apache-2.0}
 servers:
 - {url: /, description: Local application root. A future URL-prefix deployment must publish its actual application
     base.}
 security: []
 x-contract-status: draft
-x-deferred-resources: [/api/v1/stream (phase 5; event/resume/resync schemas not defined here)]
 paths:
   /api/v1/meta:
     get:
@@ -487,6 +487,66 @@ paths:
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/DatabaseUnavailable'}
         '504': {$ref: '#/components/responses/DatabaseTimeout'}
+  /api/v1/changes:
+    get:
+      operationId: getChanges
+      summary: Change notifications as Server-Sent Events (development server only)
+      description: P5.3. Served only when /meta reports capabilities.change_stream (the development entry point with
+        CHANGE_STREAM_ENABLED); otherwise, and always under a WSGI host, an ordinary 404. A Host outside
+        TRUSTED_HOSTS gets 400 before routing, and methods other than GET, HEAD and OPTIONS get 405 with Allow. For
+        those three, in this order, a peer other than loopback gets 404, a present Sec-Fetch-Site other than same-origin
+        gets 403, and any query parameter gets 400. HEAD and OPTIONS take no stream slot and read nothing from the
+        detector. Every error comes before any frame. A 200 stream is UTF-8, notification-only and never carries execution data; clients refetch
+        through the other operations. API_CONTRACT.md (Change stream) defines the frames, their order and the end of
+        a stream; x-events gives each frame's data schema. The loopback prototype serves it; P5.3c completes it.
+      x-implementation-status: planned
+      x-milestone: P5.3
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        required: false
+        description: The id of the last frame the browser dispatched. Any value that is not a ChangeCursor counts as no
+          cursor. The opening frame follows the rule in the 200 response.
+        schema: {type: string}
+      responses:
+        '200':
+          description: 'A text/event-stream of frames. Each has an event line, at most one id line and one data line
+            holding a JSON object, and ends with a blank line; comment lines are heartbeats. Exactly one frame opens the
+            stream, the first that applies: stale (unhealthy detector); resync (no cursor the log can replay, or a
+            detector resync in the replayed batch); changes for the replayed batch; changes with ids [] for a valid
+            cursor with nothing new. A stream whose lifetime passed before its first write sends only retry: 1000. A
+            stream that ends by its lifetime or output cap sends retry: 1000 last; stale follows retry: 30000 and ends
+            the stream.'
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Accel-Buffering:
+              description: Asks a buffering proxy not to buffer the stream.
+              schema: {type: string, const: 'no'}
+          content:
+            text/event-stream:
+              schema: {type: string}
+              x-events:
+                resync: {$ref: '#/components/schemas/ChangeStreamResync'}
+                changes: {$ref: '#/components/schemas/ChangeStreamChanges'}
+                stale: {$ref: '#/components/schemas/ChangeStreamStale'}
+              examples:
+                lifetime:
+                  summary: Opens with resync, one heartbeat, one change, then the lifetime ends
+                  value: "event: resync\nid: 0123456789abcdef:41\ndata: {\"reason\":\"subscribe\"}\n\n:\n\nevent:
+                    changes\nid: 0123456789abcdef:42\ndata: {\"ids\":null}\n\nretry: 1000\n\n"
+                reconnect:
+                  summary: Reopened with a valid cursor and nothing new
+                  value: "event: changes\nid: 0123456789abcdef:42\ndata: {\"ids\":[]}\n\n"
+                stale:
+                  summary: The detector is unhealthy; the empty id clears the browser's cursor
+                  value: "retry: 30000\n\nevent: stale\nid:\ndata: {\"reason\":\"detector\"}\n\n"
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/StreamCapacity'}
   /healthz:
     get:
       operationId: getLiveness
@@ -632,7 +692,7 @@ components:
     Capabilities:
       type: object
       additionalProperties: false
-      required: [events, values, override_values, active_estimates]
+      required: [events, values, override_values, active_estimates, change_stream]
       properties:
         events: {type: boolean}
         values: {type: boolean}
@@ -641,6 +701,11 @@ components:
           type: boolean
           description: API_ACTIVE_ESTIMATES_ENABLED. When false, detail and list estimates are NULL and no estimate SQL
             runs; History estimates are unaffected.
+        change_stream:
+          type: boolean
+          description: True only where this process serves GET /api/v1/changes (CHANGE_STREAM_ENABLED, which requires
+            CHANGE_DETECTION_ENABLED, on the development entry point). When false the client polls and never opens or
+            probes a stream.
       allOf:
       - if:
           properties:
@@ -649,6 +714,51 @@ components:
         then:
           properties:
             values: {const: true}
+    ChangeCursor:
+      type: string
+      maxLength: 35
+      pattern: '^[0-9a-f]{16}:[0-9]{1,18}(?![\s\S])'
+      description: A position in one detector instance's event log (generation:sequence). Not a signed token. A cursor
+        from another instance, or older or newer than the log, cannot be replayed; the opening frame then follows the
+        rule in the 200 response (resync while the detector is healthy).
+    ChangeStreamResync:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [subscribe, cursor, detector]
+      description: Keep the frame's id as the cursor, then reload what the page shows while frames keep arriving; a frame
+        that arrives during the load causes one coalesced refresh after it. subscribe opens without a usable cursor;
+        cursor follows an unknown, other-instance, newer or expired cursor; detector follows the detector's own reseed
+        or overflow.
+    ChangeStreamChanges:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids:
+          anyOf:
+          - type: array
+            items: {$ref: '#/components/schemas/Id'}
+            maxItems: 100
+            uniqueItems: true
+          - {type: 'null'}
+      description: '[] only as the opening acknowledgement of a valid cursor with nothing new: the stream is live, no
+        refresh. null asks for a refresh of everything shown; it is used for every batch while frames are anonymous,
+        and otherwise for a batch with a removal or more than 100 IDs. Otherwise the batch''s distinct execution IDs.'
+    ChangeStreamStale:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [detector]
+      description: The detector is stopping, stopped or unhealthy, or the detector run the stream opened under has
+        ended. The frame's id is empty, which clears the browser's cursor, and the stream ends. Close the source and
+        poll.
     Limits:
       type: object
       additionalProperties: false
@@ -1707,7 +1817,7 @@ components:
         code:
           type: string
           enum: [invalid_input, invalid_cursor, cursor_expired, unauthenticated, forbidden, not_found, method_not_allowed,
-            internal_error, database_unavailable, database_timeout, database_configuration]
+            internal_error, database_unavailable, database_timeout, database_configuration, stream_capacity]
         request_id: {$ref: '#/components/schemas/RequestId'}
       description: Fixed safe details; no instance URL, rejected values, SQL or exception diagnostic.
     Liveness:
@@ -2259,6 +2369,9 @@ components:
     NoStore:
       description: Do not cache monitoring responses, including errors.
       schema: {type: string, const: no-store}
+    RetryAfter:
+      description: Seconds before a non-browser client retries; EventSource cannot read it.
+      schema: {type: string, pattern: '^[0-9]{1,4}$'}
   responses:
     BadRequest:
       description: Bad Request. Fixed safe detail; no rejected values or diagnostics.
@@ -2337,6 +2450,18 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
           example: {type: 'about:blank', title: Service Unavailable, status: 503, detail: The monitoring database
               is unavailable. Please try again later., code: database_unavailable, request_id: 0123456789abcdef0123456789abcdef}
+    StreamCapacity:
+      description: Service Unavailable. Every change-stream slot of this process is in use; the database may be fine.
+        Returned before any frame. EventSource sees only that the source closed.
+      headers:
+        X-Request-ID: {$ref: '#/components/headers/RequestId'}
+        Cache-Control: {$ref: '#/components/headers/NoStore'}
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: 'about:blank', title: Service Unavailable, status: 503, detail: Too many change streams are
+              open. Try again later., code: stream_capacity, request_id: 0123456789abcdef0123456789abcdef}
     DatabaseTimeout:
       description: Gateway Timeout. Fixed safe detail; no rejected values or diagnostics.
       headers:
@@ -2360,7 +2485,7 @@ components:
           app_version: 0.6.8
           api_version: v1
           display_timezone: Europe/London
-          capabilities: {events: false, values: false, override_values: false, active_estimates: false}
+          capabilities: {events: false, values: false, override_values: false, active_estimates: false, change_stream: false}
           limits: {default_limit: 50, max_limit: 200, default_range_hours: 24, max_range_hours: 744, max_timeline_buckets: 1000,
             cursor_ttl_seconds: 1800, max_cursor_characters: 8192, max_text_characters: 16384, max_search_characters: 512}
           execution_statuses:
