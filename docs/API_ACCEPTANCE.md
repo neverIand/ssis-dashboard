@@ -163,6 +163,45 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3f recovery and transport: 3 December 2026
+
+Part f1, at `5f1fbd0`, in the in-app browser (Chromium):
+- Overview (the group's leader) and History were open, reading the local SSISDB.
+- Server: `page_probe.py`. It runs the application with the development server's request handler. Its detector read the fake catalog at the default settings: 5 s polls, 300 s lifetime, 15 s heartbeat, four streams and a 1,000-event log.
+- An injected probe script pinned visibility (the pane was hidden) and logged each page's stream events and status words. From run 3 on it also logged what each tab received on the stream module's channel, so a follower's frames are seen as they arrive. The server logged every request and every chunk a stream wrote.
+- A full read is Overview's executions read with a successful summary read, or History's history read. The fake catalog's changes are not in SSISDB; a refresh for a change is the first full read that starts after it and succeeds.
+
+| Case | Result (reads Overview / History) |
+| --- | --- |
+| Cut before a frame's blank line | Reconnect 3.0 s later with the previous cursor; opening `changes {"ids":null}` replayed the change: 1 / 1, 7.4 / 7.2 s from the change |
+| Cut after the blank line | Frame dispatched (1 / 1, 0.96 / 0.72 s); reconnect with the new cursor opened `changes {"ids":[]}`: no read |
+| Generation change | Reconnect after the new detector's first poll: `resync {"reason":"cursor"}`, 1 / 1. A reconnect before that poll gets `stale` (the detector is not yet healthy), then the 30 s probe opens with a subscribe `resync`, 1 / 1 |
+| Log overflow (1,100 events while disconnected) | `resync {"reason":"cursor"}`, 1 / 1 |
+| `removed`, and the new execution before it | One frame each, 1 / 1 each |
+| Reseed after a bad poll | The stream ended with `stale` 0.73 s after the change (0.03 s after the bad poll). The reseed followed 10 s later and the first good poll 5 s after that. The pages' 30 s timed reads succeeded 22.1 / 20.9 s after the change, and the probe 30.1 s after `stale` gave a subscribe `resync`, 1 / 1 |
+| Frame during a first load (History reloaded, its first read held 8 s) | History's first read began 1 ms after it received the group's live state. The relayed change frame reached it during that read, and one more read followed at once. History had been leading, so Overview took the lead, and its new stream's `resync` arrived 7 ms into Overview's overdue 30 s read: one more read there too |
+| Failed refresh (a 503) | Retrying, then the retry 31.0 s later succeeded |
+| `stale` during a probe's refresh | Both refreshes completed and the pages showed Polling; the next probe 31.0 s later was Live. Overview's timed read had started 3 ms before the probe's `resync`, so one more read followed |
+| Hidden-tab return | No stream while both tabs were hidden; Paused shown. On return, a new stream with a subscribe `resync`, and the other tab joined. Both tabs were hidden 12 s. When their last full reads were about 60 s old, the 30 s timer was overdue on return, so each page read twice. The `resync` came 3 ms into the return's read for History (measured); Overview's join time was not logged in that run. When they were 3 s old, each page read once, after its `resync` or the live state |
+| Baseline, 20 changes | 20 frames, 20 reads per page; change to frame p95 4.76 s (max 4.80 s); change to completed refresh p95 5.06 s (Overview) and 4.82 s (History) |
+
+Transport:
+- The opening frame was written 0.2–0.6 ms after the request in nine opens; the two reconnects held on purpose took 2.0 and 5.5 s. It reached the page 5–13 ms after the page created its source (six new sources).
+- Heartbeats came 15.001–15.017 s after the previous write (32). One more, the reader check's, came 20 ms after Overview hid and closed its source.
+- A stream ended at 300.007 s, and the same source reconnected 1.011 s later with its cursor. It opened with `{"ids":[]}`, which triggered no read; the calibration reads that minute came from their own timers.
+- Calibration reads came 5 min after each page's last full read.
+- Extra reads all follow one rule: a read under way serves only frames that arrived before it began, so a `resync` arriving just after an overdue 30 s read starts (on a lead change, a probe or a return from hidden) costs one more read.
+- Each stream's slot was released 0.01–0.25 s after its response closed (10 streams: lifetime, `stale`, a cut after a frame, the probe's socket shutdown, a page closing its source; samples every 250 ms). The stream cut before a blank line was logged without its close time; its slot was back 14 ms after the page saw the error.
+- Reclaim after a reader stops is the P5.3c c2 measurement below.
+
+NOT RUN covers:
+- background-tab throttling in a visible window;
+- SSISDB-backed polls and a running execution's detail page (f3);
+- other browsers, a proxy and packet loss;
+- systematic repetition (only the cases above were repeated, as noted).
+
+Evidence is in `.local/reports/frontend/20261203-p53f1-recovery/`.
+
 ### P5.3d client stream: 3 December 2026
 
 `web/src/change-stream.js` (the simplified client) in the in-app browser (Chromium 156), against the `runserver.py` request handler at `57fbaa0` on Windows loopback. The detector read the fake catalog: 1 s polls (so the 15 s freshness floor), 300 s lifetime, 15 s heartbeat, four streams.

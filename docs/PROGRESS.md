@@ -166,6 +166,31 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       Validation: Node DOM tests, the size budget, and in-app browser checks on `runserver.py` with the detector against the local SSISDB.
     - Left to P5.3f: budgets 1–2 and 17–18, the 1/6/7-tab capacity cases and the transport cases.
 
+  - **P5.3f, 3 December: measurement and acceptance, in progress.** Three parts, each with its own evidence and review:
+    - **f1, recovery and transport on the real pages.** The probe server runs the application, its pages (reading the local SSISDB) and the development server's request handler. Its detector reads the fake catalog at the default 5 s interval. Controls make each case on demand: a cut before or after a frame's blank line, a generation change, log overflow, `removed`, a reseed after a bad poll, a frame during the first load, a failed refresh, `stale` while a probe's refresh runs, and a hidden tab's return. For each case, the server's request and frame log counts refreshes (extra ones included) and the time from a change to a successful page refresh. The transport cases are the time to the opening frame, heartbeat spacing, reconnecting after a normal end, and slot release and reclaim. P5.3a/c/d receipts are reused where they already measured the same thing.
+    - **f2, capacity and budgets 17–18.** 1, 6 and 7 visible tabs of the real pages, with streams opening before and after the snapshot reads. Measured: browser queueing (Resource Timing, with a control that holds the browser's connections), API latency, 503 counts and threads in use, with detector reads counted apart from page refetches. Budget 18 compares paired runs of the 50-row page with 0 and 4 streams on `runserver.py`, with the real detector polling the local SSISDB.
+    - **f3, budgets 1–2 on the native pages.** The real detector polls the local SSISDB every 5 s. 20+ changes come from package runs in the local test catalog, and their catalog times are compared with frame arrival and the page's refresh. This needs the user's approval before any package run.
+
+    The size increase is recorded with f1 (no page code is expected to change).
+
+    - **f1, measured 3 December** ([receipt](API_ACCEPTANCE.md#p53f-recovery-and-transport-3-december-2026)). Overview and History ran in the in-app browser against `page_probe.py` (the probe server with the pages and a 5 s fake-catalog detector).
+      - Every covered change led to a successful refresh or a `resync`, and every `resync` to one refresh.
+      - A cut before a frame's blank line reconnected with the previous cursor and replayed the change. A cut after it reopened with `{"ids":[]}` and no refresh. A generation change and a log overflow each gave one `resync {"reason":"cursor"}`.
+      - Two cases make the detector unhealthy, so they fall back first and recover on the 30 s probe: a restart under an open stream, and a bad poll (the 30 s timed reads succeeded 21–22 s after the change).
+      - A frame during a first load cost the one more read it needs. A failed refresh retried after 31 s.
+      - Extra reads, one each, came only when a `resync` arrived just after an overdue 30 s read began: on a lead change, after a probe, and on a return from hidden when the last full read was over 30 s old (a return 3 s after it read once).
+      - Baseline, 20 changes: 20 frames and exactly 20 reads per page; change to frame p95 4.76 s, change to refresh p95 5.06 s (Overview) and 4.82 s (History).
+      - Transport: opening frame at the page 5–13 ms after the source; heartbeats 15.001–15.017 s; normal end at 300.007 s, reconnect 1.011 s later with the cursor and no refresh; calibration 5 min after the last full read; slot released 0.01–0.25 s after every kind of end.
+      - Initial loads are unchanged by P5.3f: 41,156 / 45,031 / 36,995 B. Since the plan's figures that is +3,936 / +4,043 / +3,914 B, all within 65,536.
+
+      Evidence: `.local/reports/frontend/20261203-p53f1-recovery/`. Codex review round 1 (`.local/reports/reviews/20261203-p53f1-sol/`) found no product defect and asked for evidence and wording fixes. Changes made:
+      - follower frames are now logged as they arrive on the channel, and the first-load and hidden-return cases were repeated;
+      - the release of the stream cut before its blank line is added;
+      - the transport figures give their sample counts;
+      - Overview reads count only with a successful summary read.
+
+      Round 2 accepted f1. Its P4 wording points (what was inferred in the hidden-return case, the bad-poll wording, the limits of repetition) are applied.
+
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
 - [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):
