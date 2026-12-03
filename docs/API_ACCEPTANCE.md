@@ -163,6 +163,32 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3c stream budgets: 3 December 2026
+
+At `7161098` on the `runserver.py` entry (`app.run` with `StreamingRequestHandler`) over Windows loopback, with the fake detector catalog and default settings: 5 s polls, 15 s heartbeat, 300 s lifetime, four streams and a 1,000-event log. The reader cases used a 60 s lifetime. Each case ran once, and these are the server-side parts of the budgets.
+
+| Budget | Result |
+| --- | --- |
+| 5, freshness 15 s | With polls failing, the first 50 ms sample that saw the detector unhealthy came 14.98 s later. An open stream got `retry: 30000` and `stale` at 15.003 s and its terminal chunk at 15.004 s |
+| 6, heartbeat 15 s | Comments 15.003–15.010 s apart (no proxy) |
+| 7, lifetime 300 s | A stream ended at 300.012 s with `retry: 1000` and the terminal chunk. A standalone `EventSource` in Chrome 156 reopened 1.02 s after its end and opened `changes {"ids":[]}` with its old id |
+| 9, four streams | The fifth got 503 with `Retry-After: 5`, and HEAD answered 200 while all four were open. A client that closed was first seen released 15.04 s later, at the next heartbeat |
+| 10, 1,000-event log | A cursor 1,100 events old opened with one `resync {"reason":"cursor"}`; that frame's id then opened `changes {"ids":[]}` |
+| 12, progress 30 s | With the output cap raised so that writes block, stopped, slow (16 KiB/s) and trickling readers' writes failed 29.996–30.011 s after the handler's last completed write, by its own clock: at most 11 ms late, likely from the socket timer's granularity and thread scheduling |
+| 13, reclaim 30 s | At the first sample after each teardown (samples about 0.4 s apart), slot, request thread and both connection entries were back: 0.03–0.28 s after the stream ended, and 5.08–5.17 s for a stream that completed while its reader stayed silent (the close wait, then the reset). These cases include ends by the lifetime, the output cap and `stale`. In one, a 64 KiB cap and a 16 KiB reader buffer left about 39.6 KB unsent when the terminal chunk was written, and the reset discarded them |
+
+At every observed normal end (three, counting the c1 smoke), Chrome had closed its end before the close wait began. NOT RUN covers:
+- proxy idle timeouts (budget 6), under the hosting hold;
+- what other parts own: the P5.3d client in the app (budget 7); the browser's fall back to polling, and API latency with streams open (budgets 9 and 18, P5.3d and P5.3f); a page that refreshes exactly once after a `resync` (budget 10, P5.3e/f); hidden tabs and the leader;
+- a reader blocked under the default output cap;
+- `retry: 30000` in a browser that keeps a source open after `stale`;
+- other browsers and platforms;
+- SSISDB-backed polls (budgets 3–4 are c3);
+- a network that drops packets;
+- repeated trials.
+
+Evidence is in `.local/reports/backend/20261203-p53c2-stream-budgets/`.
+
 ### P5.3a stream probes: 2 December 2026
 
 These probes ran on the loopback prototype at `3c04414`: threaded Werkzeug 3.1.9 on Windows 10.0.22621, Python 3.14.10, with the fake detector catalog. For them the harness (`.local/tools/stream-prototype/`) gained a request log, a byte-counting request handler, a flood detector and an optional candidate write path. It passes its own request handler to `make_server`, so the `runserver.py` entry was not exercised.

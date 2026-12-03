@@ -50,10 +50,10 @@ API_READINESS_TIMEOUT_SECONDS = 2
 CHANGE_DETECTION_ENABLED = False
 CHANGE_DETECTION_INTERVAL_SECONDS = 5
 
-# P5.2 change-stream prototype: GET /api/v1/changes (Server-Sent Events) for loopback peers, added
-# only when runserver.py starts the app. Requires CHANGE_DETECTION_ENABLED; not for shared hosting.
+# Change stream (Phase 5): GET /api/v1/changes (Server-Sent Events) for loopback peers, added only
+# when runserver.py starts the app. Requires CHANGE_DETECTION_ENABLED; not for shared hosting.
 # Frames name execution IDs only with CHANGE_STREAM_NAMES_IDS. Streams per process 1-64, lifetime
-# 10-3600 s, heartbeat 1-300 s and shorter than the lifetime.
+# 10-3600 s, heartbeat 1-29 s (below the 30 s progress deadline) and shorter than the lifetime.
 CHANGE_STREAM_ENABLED = False
 CHANGE_STREAM_NAMES_IDS = False
 CHANGE_STREAM_MAX_STREAMS = 4
