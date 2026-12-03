@@ -206,12 +206,13 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
         if ([401, 403].includes(error.status)) {
           denied();
           failedRefresh = refreshCycle;
-          emit({ phase: 'list-error', page: null, summary: null, pageStale: false, summaryStale: false, error });
+          emit({ phase: 'list-error', page: null, summary: null, pageStale: false, summaryStale: false, error,
+            errorPart: 'Summary' });
           return;
         }
         else { afterPhase = 'summary-error'; emit({ phase: state.timeline.open ? 'loading-summary' : afterPhase,
           summary: transient(error) ? previous : null,
-          summaryStale: transient(error) && previous !== null, error });
+          summaryStale: transient(error) && previous !== null, error, errorPart: 'Summary' });
         }
       }
     }
@@ -238,7 +239,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       if (disposed || current !== generation) return;
       if ([401,403].includes(error.status)) {
         denied(); failedRefresh = refreshCycle;
-        emit({phase:'list-error',page:null,summary:null,pageStale:false,summaryStale:false,error});
+        emit({phase:'list-error',page:null,summary:null,pageStale:false,summaryStale:false,error,errorPart:'Timeline'});
       } else emit({phase:afterPhase,timeline:{...state.timeline,error,page:transient(error) ? previous : null,
         stale:transient(error) && previous !== null}});
     }
@@ -292,7 +293,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       const keep = transient(error) && previousPage !== null;
       failedRefresh = refreshCycle;
       emit({ phase: 'list-error', page: keep ? previousPage : null, summary: keep ? previousSummary : null,
-        pageStale: keep, summaryStale: keep && previousSummary !== null, error });
+        pageStale: keep, summaryStale: keep && previousSummary !== null, error, errorPart: 'Executions' });
     }
   }
 

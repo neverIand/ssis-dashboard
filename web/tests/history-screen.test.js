@@ -6,6 +6,7 @@ import { detailDOM } from './detail-fixture.js';
 import { deferred, envelope, jsonResponse, trackStorageWrites } from './fixtures.js';
 import { historyMetadata, historyPage, historyRow, suggestionNodes } from './history-fixture.js';
 import { Node } from './overview-dom.js';
+import { streamEnvironment } from './stream-environment.js';
 
 const metadata = historyMetadata();
 const settle = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -53,22 +54,22 @@ test('B3 standalone History reveals new pages and Rows while Refresh, sorting an
   assert.equal(fresh.window.scrollY, 280);
 });
 
-test('standalone History keeps the update clock visible during a pending refresh', async t => {
+test('standalone History keeps its refresh state during a pending refresh, with the time in the title', async t => {
   const pending = deferred();
   let delayed = false;
   const dom = screen(t, scoped, { respond: params => delayed ? pending.promise
     : jsonResponse(historyPage([historyRow('5')], { direction: params.direction, limit: Number(params.limit) })) });
   await settle();
   delayed = true; dom.click('history-refresh'); await settle();
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('history-poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('history-poll-status').textContent, 'Polling');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
   pending.resolve(jsonResponse(historyPage([historyRow('5')]))); await settle();
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('history-poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('history-poll-status').textContent, 'Polling');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
 });
 
 // The standalone History page on the detail double: wiring evidence only, no browser, focus or layout claims.
-function screen(t, search, { respond = null, hidden = false, state = null } = {}) {
+function screen(t, search, { respond = null, hidden = false, state = null, meta = metadata, before = () => {} } = {}) {
   const dom = detailDOM(), extra = new Map(), calls = [], held = [];
   suggestionNodes(Node, dom.document, extra);
   const node = (key, tag = 'div') => { const value = new Node(dom.document, tag); extra.set(`[data-${key}]`, value); return value; };
@@ -97,12 +98,13 @@ function screen(t, search, { respond = null, hidden = false, state = null } = {}
   }
   t.mock.method(globalThis, 'fetch', async url => {
     calls.push(url.pathname + url.search);
-    if (url.pathname.endsWith('/meta')) return jsonResponse(envelope(metadata));
+    if (url.pathname.endsWith('/meta')) return jsonResponse(envelope(meta));
     if (url.pathname.endsWith('/server')) return jsonResponse(envelope({ server_name: 'Server' }));
     const params = Object.fromEntries(url.searchParams);
     return respond?.(params, calls.filter(call => call.includes('/history')).length)
       ?? jsonResponse(historyPage([historyRow('5')], { direction: params.direction, limit: Number(params.limit) }));
   });
+  before({ ...dom, form });
   const mounted = mountHistoryScreen(dom.root);
   t.after(mounted.dispose);
   const get = key => extra.get(`[data-${key}]`) ?? dom.get(key);
@@ -123,8 +125,8 @@ test('settings enable the scope form; a loaded scope shows its title, identity, 
   assert.equal(dom.document.title, 'History · Main.dtsx · SSIS Dashboard');
   // Standalone rows name their folder, project and package.
   assert.match(dom.historyBody.textContent, /Folder .* \/ Project \/ Main\.dtsx/);
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('history-poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('history-poll-status').textContent, 'Polling');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
   assert.equal(dom.get('history-refresh').getAttribute('aria-disabled'), 'false');
 });
@@ -239,13 +241,15 @@ test('the pause button and tab visibility reach the History loader', async t => 
   await settle();
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
   dom.document.visibilityState = 'hidden'; dom.document.dispatchEvent(new Event('visibilitychange')); await settle();
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused (tab hidden)');
+  assert.equal(dom.get('history-poll-status').textContent, 'Paused');
+  assert.match(dom.get('history-poll-status').title, /\(tab hidden\)$/);
   dom.document.visibilityState = 'visible'; dom.document.dispatchEvent(new Event('visibilitychange')); await settle();
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('history-poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('history-poll-status').textContent, 'Polling');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
   dom.click('history-poll-toggle'); await settle();
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused');
+  assert.equal(dom.get('history-poll-status').textContent, 'Paused');
+  assert.match(dom.get('history-poll-status').title, /Auto refresh paused$/);
   assert.deepEqual(dom.window.history.state, { autoRefreshPaused: true });
 });
 
@@ -298,7 +302,8 @@ test('fresh standalone History reads only a boolean pause from its entry', async
 test('a page opened in a hidden tab starts with refresh held', async t => {
   const dom = screen(t, scoped, { hidden: true });
   await settle();
-  assert.equal(dom.get('history-poll-status').textContent, 'Updated 17:00:00 · auto refresh paused (tab hidden)');
+  assert.equal(dom.get('history-poll-status').textContent, 'Paused');
+  assert.match(dom.get('history-poll-status').title, /\(tab hidden\)$/);
 });
 
 test('disposal removes every listener the screen added and stops the view and the loader', async t => {
@@ -494,3 +499,75 @@ test('B4 R1-3: the History tab title follows direct URLs, Back/Forward and the i
   dom.window.dispatchEvent(new Event('popstate')); await settleOnce();
   assert.equal(dom.document.title, 'History · SSIS Dashboard');
 });
+
+test('with live updates on, standalone History opens one stream, refreshes on its frames and closes it', async t => {
+  let live;
+  const dom = screen(t, scoped, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    before: page => { live = streamEnvironment(page.window, page.document); } });
+  const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+  await wait();
+  assert.equal(live.open().length, 1);
+  const reads = dom.history().length;
+  live.resync();
+  await wait();
+  assert.equal(dom.history().length, reads + 1);
+  assert.equal(dom.get('history-poll-status').textContent, 'Live');
+  live.changes();
+  await wait();
+  assert.equal(dom.history().length, reads + 2);
+  dom.mounted.dispose();
+  assert.equal(live.open().length, 0);
+  await settle();
+  assert.equal(live.held.size, 0);
+  assert.deepEqual(live.errors, []);
+});
+
+test('a failed History refresh keeps its page and puts the error in the status title', async t => {
+  const dom = screen(t, scoped, { respond: (params, reads) => reads > 1
+    ? jsonResponse({ type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable' }, { status: 503 })
+    : jsonResponse(historyPage([historyRow('5')], { direction: params.direction, limit: Number(params.limit) })) });
+  await settle();
+  dom.click('history-refresh');
+  await settle();
+  assert.equal(dom.get('history-poll-status').textContent, 'Retrying');
+  assert.match(dom.get('history-poll-status').title, /^Observed 2026-10-17 17:00:00 · .*unavailable.* · Refresh failed; retry scheduled$/i);
+});
+
+test('with live updates on, a History mount that fails leaves no stream or lock behind', async t => {
+  let live;
+  const dom = screen(t, scoped, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    before: page => {
+      live = streamEnvironment(page.window, page.document);
+      page.form.addEventListener = () => { throw new Error('mount fails'); };   // after the stream opened
+    } });
+  await settle();
+  assert.equal(dom.root.dataset.startup, 'error');
+  assert.equal(live.sources.length + live.held.size, 0);
+});
+
+test('a History mount that fails after its listeners leaves none of them behind', async t => {
+  let live;
+  const dom = screen(t, scoped, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    before: page => {
+      live = streamEnvironment(page.window, page.document);
+      const add = page.window.addEventListener.bind(page.window);
+      page.window.addEventListener = (type, ...rest) => {
+        if (type === 'popstate') throw new Error('mount fails');      // after the form, buttons and match listeners
+        return add(type, ...rest);
+      };
+    } });
+  await settle();
+  assert.equal(dom.root.dataset.startup, 'error');
+  assert.deepEqual(dom.listeners(), [], 'the failure path cleans up as unmounting does');
+  assert.equal(live.sources.length + live.held.size, 0);
+});
+
+for (const [status, rule] of [[503, /Refresh failed; retry scheduled$/], [403, /Auto refresh stopped; use Refresh$/]]) {
+  test(`a first History read that fails with ${status} keeps its refresh rule in the status`, async t => {
+    const dom = screen(t, scoped, { respond: () => jsonResponse({ type: 'about:blank', title: 'Failed', status,
+      code: status === 403 ? 'forbidden' : 'unavailable' }, { status }) });
+    await settle();
+    assert.equal(dom.get('history-poll-status').textContent, '⚠ History unavailable');
+    assert.match(dom.get('history-poll-status').title, rule);
+  });
+}

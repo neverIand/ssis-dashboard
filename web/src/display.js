@@ -105,14 +105,34 @@ export function observationTitle(display, generatedAt) {
   return generatedAt ? `Observed ${display.timestamp(generatedAt)}` : '';
 }
 
-export function refreshStatus(display, generatedAt, poll, ended = false) {
-  // Visible text and any refresh mode omitted from it.
-  // An ended execution has nothing to resume: say so first, then when it was last read.
-  if (ended) return [generatedAt ? `Execution ended · updated ${display.clock(generatedAt)}` : 'Execution ended', ''];
-  const mode = { idle: '', scheduled: poll.failures ? 'retry scheduled' : 'auto refresh on',
-    paused: 'auto refresh paused', hidden: 'auto refresh paused (tab hidden)',
-    updating: 'refreshing…', blocked: 'auto refresh stopped' }[poll.mode];
-  const compact = poll.mode === 'updating' || poll.mode === 'scheduled' && !poll.failures;
-  const text = [generatedAt ? `Updated ${display.clock(generatedAt)}` : '', compact ? '' : mode].filter(Boolean).join(' · ');
-  return [text.charAt(0).toUpperCase() + text.slice(1), compact ? 'Auto refresh on' : ''];
+// A page's refresh state for its status line (P5.3e): one word, the tone of its dot (live, waiting, stopped or idle)
+// and a detail for its title; the page adds when it was observed. An ended execution has nothing to resume. A stopped,
+// paused or hidden page and a failed refresh name their own state, since such a page takes no frames; otherwise the
+// change stream's state names it, or Polling without live updates.
+export function refreshStatus(poll, ended = false) {
+  if (ended) return { word: 'Ended', tone: 'idle', detail: 'Execution ended' };
+  if (poll.mode === 'blocked') return { word: 'Stopped', tone: 'stopped', detail: 'Auto refresh stopped; use Refresh' };
+  if (poll.mode === 'paused') return { word: 'Paused', tone: 'idle', detail: 'Auto refresh paused' };
+  if (poll.mode === 'hidden') return { word: 'Paused', tone: 'idle', detail: 'Auto refresh paused (tab hidden)' };
+  if (poll.failures) {
+    return { word: 'Retrying', tone: 'waiting',
+      detail: `Refresh failed; ${poll.mode === 'updating' ? 'retrying now' : 'retry scheduled'}` };
+  }
+  return streamStatus(poll.stream) ?? { word: 'Polling', tone: 'idle', detail: 'Live updates off; auto refresh on' };
+}
+
+const streamReasons = { timeout: 'Live updates did not answer within 10 s', closed: 'Live updates closed',
+  stale: 'Change detection is stale', invalid: 'Live updates sent an unexpected message',
+  forbidden: 'Live updates are not permitted', unsupported: 'Live updates need HTTPS or localhost' };
+
+// The change stream's state for a status line (P5.3e), or null without a stream to show.
+export function streamStatus(stream) {
+  if (!stream || ['off', 'hidden'].includes(stream.phase)) return null;
+  if (stream.phase === 'live' && stream.covered) return { word: 'Live', tone: 'live', detail: 'Live updates on' };
+  if (stream.phase === 'polling') {
+    return { word: 'Polling', tone: 'idle', detail: `${streamReasons[stream.reason] ?? 'Live updates unavailable'}; `
+      + `refreshing on a timer${stream.stopped ? '' : ', trying live updates again later'}` };
+  }
+  return { word: stream.phase === 'reconnecting' ? 'Reconnecting' : 'Connecting', tone: 'waiting',
+    detail: 'Live updates connecting' };
 }

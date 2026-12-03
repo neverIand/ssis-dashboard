@@ -2,6 +2,7 @@ import { mountBootstrap } from './bootstrap.js';
 import { formatCode } from './display.js';
 import { mountFilters } from './filters.js';
 import { mountOverview } from './render-overview.js';
+import { openChangeStream } from './live-updates.js';
 
 // Running, Succeeded and Failed first; the other statuses keep their code order.
 export function statusChoiceOrder(statuses) {
@@ -28,13 +29,22 @@ export function mountOverviewScreen(root) {
       label.append(checkbox, document.createTextNode(item.code === '' ? item.name : formatCode(item)));
       return label;
     }));
-    let filters;
-    const overview = mountOverview(root, { metadata, api, appBase: config.app_base, serverTime,
-      onSelect: changes => filters.select(changes) });
-    filters = mountFilters(root, { metadata, api, appBase: config.app_base, effectiveWindow: overview.effectiveWindow,
-      isRefreshPaused: () => overview.autoPaused,
-      onApplied: (selection, options) => { void overview.apply(selection, options); } });
-    return () => { filters.dispose(); overview.dispose(); };
+    let filters, overview;
+    const live = openChangeStream({ config, metadata, window: document.defaultView });
+    try {
+      overview = mountOverview(root, { metadata, api, appBase: config.app_base, serverTime,
+        stream: live?.stream ?? null, onSelect: changes => filters.select(changes) });
+      live?.attach(overview);
+      filters = mountFilters(root, { metadata, api, appBase: config.app_base, effectiveWindow: overview.effectiveWindow,
+        isRefreshPaused: () => overview.autoPaused,
+        onApplied: (selection, options) => { void overview.apply(selection, options); } });
+    } catch (error) {
+      // A mount that fails leaves no stream or owner behind.
+      live?.dispose();
+      overview?.dispose();
+      throw error;
+    }
+    return () => { live?.dispose(); filters.dispose(); overview.dispose(); };
   } });
   return { dispose };
 }

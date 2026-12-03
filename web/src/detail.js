@@ -138,7 +138,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       paths[key] = { index, entries: path.entries.slice(0, index + 1),
         cohort: { as_of: page.meta.as_of, upper_id: page.meta.upper_id } };
       if (page.meta.has_more) paths[key].entries.push(page.meta.next_cursor);
-      updateSection(key, { page, phase: 'ready', error: null, stale: false, notice });
+      updateSection(key, { page, phase: 'ready', error: null, failedIn: null, stale: false, notice });
     } catch (error) {
       if (disposed || current !== generation) return;
       if (cursor !== null && ['invalid_cursor', 'cursor_expired'].includes(error.code)) {
@@ -202,7 +202,9 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
           const failure = error instanceof ApiError ? error : new ApiError('invalid_response');
           if (failure.status === 404 && !definitions[key].global) throw failure;
           const retained = transient(failure) && !job.reset.has(key) ? previousPage : null;
-          updateSection(key, { phase: 'error', error: failure, page: retained, stale: retained !== null });
+          // Where the section's own read failed: in a full read (or its continuation) or in a section action.
+          updateSection(key, { phase: 'error', error: failure, page: retained, stale: retained !== null,
+            failedIn: cycle ? 'full' : 'section' });
         }
         if (disposed || current !== generation) return;
         job.section = null;
@@ -220,7 +222,9 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
         for (const key of keys) {
           const page = retained ? state[key].page : null;
           if (!retained) paths[key] = emptyPath();
-          updateSection(key, { page, phase: page ? 'error' : 'idle', error: retained ? failure : null, stale: page !== null });
+          // The execution read's own error, which these sections only inherit (failedIn: null).
+          updateSection(key, { page, phase: page ? 'error' : 'idle', error: retained ? failure : null, stale: page !== null,
+            failedIn: null });
         }
         if (base) failedRefresh = refreshing;
         emit({ phase: 'error', response: retained ? previous : null, error: failure, stale: retained,

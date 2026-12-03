@@ -4,9 +4,10 @@ import { createHistoryLoader } from './history-loader.js';
 import { mountSuggestions } from './history-suggestions.js';
 import { historyHref, historySelection, parseHistorySelection, scopedHistorySelection } from './history-navigation.js';
 import { defaultSelection, withPackageExtension } from './selection.js';
-import { inlineStatus, mountClearButton, pollingButton } from './ui.js';
-import { createDisplay, observationTitle, refreshStatus } from './display.js';
+import { dotStatus, inlineStatus, mountClearButton, pollingButton } from './ui.js';
+import { createDisplay, errorLabel, observationTitle, refreshStatus } from './display.js';
 import { readRefreshPause, refreshPauseState, saveRefreshPause } from './refresh-pause.js';
+import { openChangeStream } from './live-updates.js';
 const invalid = 'Invalid history link. Enter names or patterns and choose Load history.';
 const idleText = 'Enter a package name and choose Load history, or open History from an execution.';
 const modeNotes = {
@@ -80,17 +81,6 @@ export function mountHistoryScreen(root) {
       // Until a scope is loaded nothing may read: sorting, row limits and status choices wait for Load history.
       actions: { toggle() {}, order: changes => { if (loaded) select({ ...selection, ...changes }, true, true); },
         retry: () => owner.retry(), previous: () => owner.previous(), next: () => owner.next(), latest: () => owner.latest() } });
-    const owner = createHistoryLoader({ api, metadata, selection, paused, visible: document.visibilityState !== 'hidden',
-      publish(state) {
-        view.render(state, state.busy, true);
-        const generatedAt = state.page?.meta.generated_at;
-        const [text, mode] = refreshStatus(display, generatedAt, state.poll);
-        inlineStatus(status, text, [mode, observationTitle(display, generatedAt)].filter(Boolean).join(' · '));
-        pollingButton(toggle, state.poll.paused);
-        paused = state.poll.paused;
-        refresh.setAttribute('aria-disabled', String(state.busy));
-        refresh.setAttribute('data-refreshing', String(state.refreshing === true));
-      } });
     const hideSuggestions = () => { for (const suggestion of suggestions) suggestion.hide(); };
     const submit = event => {
       event.preventDefault();
@@ -142,12 +132,12 @@ export function mountHistoryScreen(root) {
       saveRefreshPause(window, paused);
     };
     const visibility = () => owner.setVisible(document.visibilityState !== 'hidden');
-    form.addEventListener('submit', submit); refresh.addEventListener('click', update); toggle.addEventListener('click', pause);
-    form.addEventListener('input', describeDraft); controls.match.addEventListener('change', modeChanged);
-    window.addEventListener('popstate', pop); document.addEventListener('visibilitychange', visibility);
-    pop();
-    return () => {
-      owner.dispose(); view.dispose();
+    // The handlers above reach the owner only when called. A mount that fails from here on leaves nothing behind.
+    const live = openChangeStream({ config, metadata, window });
+    let owner;
+    const unmount = () => {
+      live?.dispose();
+      owner?.dispose(); view.dispose();
       for (const suggestion of suggestions) suggestion.dispose();
       for (const remove of removers) remove();
       form.removeEventListener('submit', submit); refresh.removeEventListener('click', update);
@@ -155,6 +145,34 @@ export function mountHistoryScreen(root) {
       toggle.removeEventListener('click', pause); window.removeEventListener('popstate', pop);
       document.removeEventListener('visibilitychange', visibility);
     };
+    try {
+      owner = createHistoryLoader({ api, metadata, selection, paused, visible: document.visibilityState !== 'hidden',
+        stream: live?.stream ?? null, publish(state) {
+          view.render(state, state.busy, true);
+          const generatedAt = state.page?.meta.generated_at;
+          const refreshState = refreshStatus(state.poll);
+          // A retained page after a failed refresh keeps the error in the title too.
+          if (state.page) {
+            dotStatus(status, refreshState, [observationTitle(display, generatedAt), errorLabel(state.error),
+              refreshState.detail]);
+          } else if (state.error) {
+            inlineStatus(status, '⚠ History unavailable', [errorLabel(state.error), refreshState.detail].join(' · '));
+          } else inlineStatus(status, '');
+          pollingButton(toggle, state.poll.paused);
+          paused = state.poll.paused;
+          refresh.setAttribute('aria-disabled', String(state.busy));
+          refresh.setAttribute('data-refreshing', String(state.refreshing === true));
+        } });
+      form.addEventListener('submit', submit); refresh.addEventListener('click', update); toggle.addEventListener('click', pause);
+      form.addEventListener('input', describeDraft); controls.match.addEventListener('change', modeChanged);
+      window.addEventListener('popstate', pop); document.addEventListener('visibilitychange', visibility);
+      live?.attach(owner);
+      pop();
+    } catch (error) {
+      unmount();                     // a failed mount cleans up as unmounting does
+      throw error;
+    }
+    return unmount;
   } });
   return { dispose };
 }

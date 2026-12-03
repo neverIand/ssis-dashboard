@@ -5,10 +5,11 @@ import { selectionSearch } from './selection.js';
 import { mountTimeline } from './render-timeline.js';
 import { reserveLoadingSpace } from './loading-space.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
-import { breakableText, inlineStatus, modified, pollingButton } from './ui.js';
+import { breakableText, dotStatus, inlineStatus, modified, pollingButton } from './ui.js';
 import { mountTableViewport } from './table-viewport.js';
 
-export function mountOverview(root, { api, metadata, appBase, serverTime = null, onSelect = () => {}, monotonicNow }) {
+export function mountOverview(root, { api, metadata, appBase, serverTime = null, onSelect = () => {}, monotonicNow,
+  stream = null }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -212,7 +213,7 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     }
   }
 
-  const owner = createOverview({ api, metadata, serverTime, monotonicNow, autoRefresh: !autoPaused,
+  const owner = createOverview({ api, metadata, serverTime, monotonicNow, stream, autoRefresh: !autoPaused,
     visible: document.visibilityState !== 'hidden', publish(state) {
     const page = state.page;
     phase = state.phase;
@@ -262,15 +263,16 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
       : state.pageStale ? pageDetails
       : state.phase === 'loading-list' ? 'Loading executions…' : pageDetails || 'No selection';
     const stale = state.pageStale || state.summaryStale;
-    const observation = state.phase === 'summary-error' && state.summary ? state.summary : page;
-    const [refreshText, refreshDetail] = refreshStatus(display, observation?.meta.generated_at, state.poll);
-    const message = error ? [stale ? '⚠ Refresh failed'
-      : `⚠ ${state.phase === 'summary-error' ? 'Summary' : 'Executions'} unavailable`, refreshText].filter(Boolean).join(' · ')
-      : page ? refreshText : state.selection ? 'Loading executions…' : 'No selection';
     const countsTime = state.summaryStale && state.summary ? display.timestamp(state.summary.meta.generated_at) : '';
-    inlineStatus(pollStatus, message, [refreshDetail, observed,
-      countsTime && countsTime !== pageTime ? `Counts observed ${countsTime}` : '',
-      error, previousResults, stale ? 'Previous counts shown.' : ''].filter(Boolean).join(' · '));
+    const failed = error ? `${state.errorPart ?? 'Executions'} unavailable` : '';
+    const chartError = state.timeline.open && state.timeline.error ? errorLabel(state.timeline.error) : '';
+    const details = [observed, countsTime && countsTime !== pageTime ? `Counts observed ${countsTime}` : '',
+      failed, error, chartError && 'Timeline unavailable', chartError, previousResults, stale ? 'Previous counts shown.' : ''];
+    const refreshState = refreshStatus(state.poll);
+    // With a page shown, a dot and the refresh state; the times, what failed and the state's detail are in the title.
+    if (page) dotStatus(pollStatus, refreshState, [...details, refreshState.detail]);
+    else inlineStatus(pollStatus, failed ? `⚠ ${failed}` : state.selection ? 'Loading executions…' : 'No selection',
+      [...details, state.selection ? refreshState.detail : ''].filter(Boolean).join(' · '));
     tipWindow.textContent = page
       ? ` Window: ${display.timestamp(page.meta.from)} → ${display.timestamp(page.meta.to)} (end exclusive).` : '';
     const counts = state.summary ? Object.fromEntries(state.summary.data.by_status.map((item) => [item.code, item.count])) : null;
@@ -352,6 +354,8 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
       return owner.apply(selection, options);
     },
     refresh: owner.refresh,
+    request: owner.request,
+    streamChanged: owner.streamChanged,
     effectiveWindow: owner.effectiveWindow,
     get autoPaused() { return autoPaused; },
     dispose() {

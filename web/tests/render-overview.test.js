@@ -43,8 +43,9 @@ test('the cohort tip keeps the loaded window through refresh, updates it and cle
   wait = true;
   const refreshing = view.refresh();
   assert.equal(tip.textContent, loaded, 'the retained page still owns its exact window');
-  assert.equal(dom.get('poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00 · Previous counts shown.');
+  assert.equal(dom.get('poll-status').textContent, 'Polling');
+  assert.equal(dom.get('poll-status').title,
+    'Observed 2026-10-17 17:00:00 · Previous counts shown. · Live updates off; auto refresh on');
   current = { ...page([]), meta: { ...current.meta, to: '2026-10-18T18:00:00.7654321Z' } };
   pending.resolve(current); await refreshing;
   assert.equal(tip.textContent, ' Window: 2026-10-17 01:00:00 → 2026-10-18 19:00:00 (end exclusive).');
@@ -181,8 +182,8 @@ test('keyed rendering reuses rows and links, patches values, removes/adds/reorde
   assert.equal(dom.scroll.scrollLeft, 123);
   assert.equal(dom.scroll.scrollTop, 5);
   assert.equal(dom.get('executions-status').textContent, 'Page 1 · 3 rows');
-  assert.equal(dom.get('poll-status').textContent, 'Updated 17:00:00');
-  assert.equal(dom.get('poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('poll-status').textContent, 'Polling');
+  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
   assert.equal(dom.get('executions-status').title, 'Observed 2026-10-17 17:00:00');
   assert.doesNotMatch(dom.get('executions-status').textContent, /Updated|Live results/);
   assert.equal(dom.get('overview-refresh').attributes.get('aria-disabled'), 'false');
@@ -220,7 +221,7 @@ test('transient refresh errors retain and label existing DOM; denial removes it 
   await view.apply(defaultSelection(settings));
   const row = dom.body.children[0];
   const refreshing = view.refresh();
-  assert.equal(dom.get('summary-status').textContent, 'Updated 17:00:00');
+  assert.equal(dom.get('summary-status').textContent, 'Polling');
   await refreshing;
   assert.equal(dom.body.children[0], row);
   assert.match(dom.get('executions-status').textContent, /Previous results shown/);
@@ -230,7 +231,9 @@ test('transient refresh errors retain and label existing DOM; denial removes it 
     assert.ok(!dom.get(key).title.includes(wireTime));
   }
   assert.doesNotMatch(dom.get('summary-status').textContent, /Refreshing/);
-  assert.equal(dom.get('poll-status').textContent, '⚠ Refresh failed · Updated 17:00:00 · retry scheduled');
+  assert.equal(dom.get('poll-status').textContent, 'Retrying');
+  assert.equal(dom.get('poll-status').dataset.tone, 'waiting');
+  assert.match(dom.get('poll-status').title, /Refresh failed; retry scheduled$/);
   for (const status of ['poll-status', 'executions-status']) {
     assert.ok(dom.get(status).title.includes(requestId));
     assert.match(dom.get(status).title, /The service is unavailable/);
@@ -241,7 +244,9 @@ test('transient refresh errors retain and label existing DOM; denial removes it 
   assert.equal(dom.root.querySelector('[data-count="total"]').textContent, 'Not loaded');
   assert.equal(dom.root.querySelector('[data-count="total"]').getAttribute('data-empty'), 'true');
   assert.doesNotMatch(dom.get('executions-status').textContent, /Previous results shown/);
-  assert.equal(dom.get('poll-status').textContent, '⚠ Executions unavailable · Auto refresh stopped');
+  assert.equal(dom.get('poll-status').textContent, '⚠ Executions unavailable');
+  assert.equal(dom.get('poll-status').dataset.tone, undefined);
+  assert.match(dom.get('poll-status').title, /Auto refresh stopped; use Refresh$/);
   assert.equal(dom.get('overview-refresh').disabled, false);
   view.dispose();
   assert.equal(dom.get('overview-refresh').disabled, true);
@@ -259,8 +264,10 @@ for (const resource of ['executions', 'metrics/summary']) {
     } });
     t.after(view.dispose);
     await view.apply(defaultSelection(settings));
-    assert.equal(dom.get('poll-status').textContent, resource === 'executions'
-      ? '⚠ Executions unavailable · Retry scheduled' : '⚠ Summary unavailable · Updated 17:00:00 · retry scheduled');
+    assert.equal(dom.get('poll-status').textContent, resource === 'executions' ? '⚠ Executions unavailable' : 'Retrying');
+    assert.match(dom.get('poll-status').title, resource === 'executions' ? /Executions unavailable/ : /Summary unavailable/,
+      'the title names what failed');
+    assert.match(dom.get('poll-status').title, /Refresh failed; retry scheduled$/);
     for (const key of ['poll-status', 'executions-status']) {
       assert.ok(dom.get(key).title.includes(requestId));
       assert.match(dom.get(key).title, /Unable to connect\. Try again\./);
@@ -285,7 +292,7 @@ test('summary refresh failure uses the retained counts time and preserves full i
   t.after(view.dispose);
   await view.apply(defaultSelection(settings));
   fail = true; await view.refresh();
-  assert.equal(dom.get('poll-status').textContent, '⚠ Refresh failed · Updated 16:00:00 · retry scheduled');
+  assert.equal(dom.get('poll-status').textContent, 'Retrying');
   assert.match(dom.get('poll-status').title, /^Observed 2026-10-17 17:00:00 · Counts observed 2026-10-17 16:00:00 ·/);
   assert.equal(dom.get('poll-status').title.match(/Previous counts shown\./g).length, 1);
   for (const key of ['poll-status', 'executions-status']) {
@@ -298,7 +305,7 @@ test('summary refresh failure uses the retained counts time and preserves full i
   fail = false; dom.get('overview-refresh').dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 5, 'Summary retry keeps its existing single-request owner');
-  assert.equal(dom.get('poll-status').title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
 });
 
 test('Overview supports manual refresh while paused and reads the entry pause in a fresh document', async t => {
@@ -323,7 +330,8 @@ test('Overview supports manual refresh while paused and reads the entry pause in
   assert.equal(calls, 2);
   await view.refresh();
   assert.equal(calls, 4);
-  assert.equal(dom.get('poll-status').textContent, 'Updated 17:00:00 · auto refresh paused');
+  assert.equal(dom.get('poll-status').textContent, 'Paused');
+  assert.match(dom.get('poll-status').title, /Auto refresh paused$/);
   assert.deepEqual(dom.window.history.state, { autoRefreshPaused: true });
   view.dispose();
   const fresh = overviewDOM();
@@ -349,7 +357,8 @@ test('visibility listener performs one return refresh and is removed with the ov
   await view.apply(defaultSelection(settings));
   dom.document.visibilityState = 'hidden';
   dom.document.dispatchEvent(new Event('visibilitychange'));
-  assert.match(dom.get('poll-status').textContent, /hidden/);
+  assert.equal(dom.get('poll-status').textContent, 'Paused');
+  assert.match(dom.get('poll-status').title, /\(tab hidden\)$/);
   t.mock.timers.tick(60000);
   assert.equal(calls, 2);
   dom.document.visibilityState = 'visible';
@@ -782,7 +791,7 @@ test('overview refresh keeps keyed rows while announcing previous counts, then c
   const row = dom.body.firstChild, status = dom.get('summary-status');
   delay = true; const refresh = view.refresh();
   assert.equal(dom.body.firstChild, row);
-  assert.equal(status.textContent, 'Updated 17:00:00');
+  assert.equal(status.textContent, 'Polling');
   assert.match(status.title, /Previous counts shown/);
   assert.equal(dom.scroll.getAttribute('data-loading'), null);
   list.reject(new ApiError('forbidden', { status: 403 })); await refresh;

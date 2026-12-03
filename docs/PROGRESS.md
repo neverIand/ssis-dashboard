@@ -132,7 +132,7 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - simplified round 4 accepted it, so the client is committed (`a9afa12`). Its one P4 is fixed at the user's request: after a 403 stop, a tab whose term lock was refused and that later led relayed reason `closed` instead of `forbidden`. A failed takeover now keeps the reason of the fallback it inherited. Test: "a refused takeover keeps the reason of the fallback it inherited, a stop included"; 54 tests, 49 behaviours; Node 735;
       - Codex accepted that fix with no further finding (`review-s5.md`).
 
-  - **P5.3e, 3 December: refresh owners, planned in two parts.**
+  - **P5.3e, 3 December: refresh owners, complete (e1 and e2 committed).**
     - **e1, the refresh loop and its owners (committed).** `createRefreshLoop` takes a frame as a refresh request, and the owners report their full reads explicitly (`begin()` when one starts, `complete(mark)` when it succeeds):
       - a successful full read serves the frames counted when it began and confirms the stream token taken then; a partial, replaced, abandoned or failed read serves nothing (a summary retry, a timeline read, a detail section, History's `clear()`);
       - a frame not yet served makes the next refresh due at once, after the one in flight, unless a failure's backoff holds it; nothing runs while paused, hidden, blocked or ineligible;
@@ -149,7 +149,19 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - The user chose the monotonic clock and one more round: the loop now takes `now` (the page's `performance.now()`), the owners pass `monotonicNow`, and tests on Node's mocked timers inject that clock.
       - Round 8 accepted e1. Its one P4 asked for a test of the default clock, which was added (a stubbed `performance.now()`).
       - Node 776 pass; 68 mutations, each caught. Real browser timer throttling is not measured here; e2's browser checks and P5.3f cover the pages.
-    - **e2, the pages.** Each document opens one stream (`createChangeStream`) when `/meta` reports `change_stream`, passes it to its owner and disposes of it with the page. Each status line shows the connection state (connecting, live, reconnecting, polling with its reason).
+    - **e2, the pages (committed).** Each document opens one stream (`createChangeStream`) when `/meta` reports `change_stream`, passes it to its owner and disposes of it with the page. Each status line shows the connection state (connecting, live, reconnecting, polling with its reason).
+      - `web/src/live-updates.js` opens the stream (none with the flag off) and hands frames and state changes to the screen's owner. `mountOverview` and `mountDetail` take the stream, and the History screen gives it to its loader.
+      - Status line, as the user chose on 3 December: a dot and one word (Live, Connecting, Reconnecting, Polling, Paused, Retrying, Stopped, Ended, Failed), with the observation time and the detail in the title ([plan, connection state](MODERNIZATION_PLAN.md#production-live-updates)). Without live updates the word is Polling.
+      - In-app browser, on the probe server with the local SSISDB's pages and a fake detector catalog (no package run):
+        - Overview and History were Live, and an ended detail showed Ended. Three tabs shared one stream.
+        - A catalog change refreshed Overview 0.7 s later.
+        - With no active row, the next refresh came 5 min after the last full read (17:11:03 → 17:16:03).
+        - A stale detector turned both pages to Polling with its reason, and they were Live again after the 30 s probe.
+        - A paused Overview showed Paused and ignored a frame that History refreshed on.
+
+        The pane was hidden, so tab visibility was pinned by script.
+      - Initial loads after e1 and e2: +3.8–3.9 KB each, within the 64 KiB budget.
+      - Validation: Node 801; 65 e2 mutations, each caught; entry tests per screen from an enabled `/meta` to disposal; build; size tests. Evidence: `.local/reports/frontend/20261203-p53e2-pages/`. Codex rounds 1–4 asked for mount-failure cleanup, the details the old status text gave (failed part, error, refresh rule) in the titles, Failed only for a failed full read (each section error now records where it failed), and entry tests (done); round 5 accepted e2 (its P4: a section's `failedIn` is cleared with its error on success, done).
 
       Validation: Node DOM tests, the size budget, and in-app browser checks on `runserver.py` with the detector against the local SSISDB.
     - Left to P5.3f: budgets 1–2 and 17–18, the 1/6/7-tab capacity cases and the transport cases.

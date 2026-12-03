@@ -203,6 +203,20 @@ main {
   color: var(--sd-secondary);
 }
 .page-heading > .section-actions > .refresh-status { margin: 0; line-height: 2.2rem; text-align: right; }
+/* A refresh state's dot (P5.3e): green when live, amber while waiting, red when stopped, otherwise grey; the word beside
+   it names the state. */
+.refresh-status[data-tone]::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.4rem;
+  border-radius: 50%;
+  background: var(--sd-secondary);
+}
+.refresh-status[data-tone="live"]::before { background: var(--sd-success); }
+.refresh-status[data-tone="waiting"]::before { background: var(--sd-warning); }
+.refresh-status[data-tone="stopped"]::before { background: var(--sd-error); }
 [data-execution-scroll][data-loading] { min-height: 48rem; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 2.2rem; min-width: 2.2rem; height: 2.2rem; padding: 0; }
 .icon-button svg, .info-trigger svg { display: block; flex-shrink: 0; }

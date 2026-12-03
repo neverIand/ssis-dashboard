@@ -1,7 +1,7 @@
 import { createDisplay, errorLabel, observationTitle, refreshStatus } from './display.js';
 import { transient } from './api.js';
 import { createDetailLoader, detailFields } from './detail.js';
-import { readOverviewReturn, readDetailFragment, detailFragment } from './detail-navigation.js';
+import { readOverviewReturn, readDetailFragment, detailFragment, detailTabs } from './detail-navigation.js';
 import { mountDetailTabs } from './detail-tabs.js';
 import { mountObservationTable } from './render-observations.js';
 import { mountEvents } from './render-events.js';
@@ -9,11 +9,11 @@ import { mountParameters, mountOverrides } from './render-values.js';
 import { mountHistory } from './render-history.js';
 import { clippedText } from './observation-page.js';
 import { defaultSelection, selectionSearch } from './selection.js';
-import { inlineStatus, modified, pollingButton } from './ui.js';
+import { dotStatus, inlineStatus, modified, pollingButton } from './ui.js';
 import { readHistoryReturn } from './history-navigation.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
 
-export function mountDetail(root, { api, metadata, executionId, appBase, monotonicNow }) {
+export function mountDetail(root, { api, metadata, executionId, appBase, monotonicNow, stream = null }) {
   const document = root.ownerDocument;
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone });
@@ -157,7 +157,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase, monoton
     firstErrorLink.href = detailFragment({ tab: 'events', kind: 'errors' }, metadata);
     firstErrorMessage.textContent = earliestError.excerpt;
   }
-  const loader = createDetailLoader({ api, metadata, executionId, monotonicNow, autoRefresh: !autoPaused,
+  const loader = createDetailLoader({ api, metadata, executionId, monotonicNow, stream, autoRefresh: !autoPaused,
     initialTab: readDetailFragment(window.location.hash, metadata) ?? {},
     visible: document.visibilityState !== 'hidden', publish(state) {
     const currentPosition = rendered !== null ? position() : null;
@@ -175,12 +175,19 @@ export function mountDetail(root, { api, metadata, executionId, appBase, monoton
     const generatedAt = state.response?.meta.generated_at;
     const observed = observationTitle(display, generatedAt);
     const error = errorLabel(state.error, ' · ');
-    const [refreshText, refreshDetail] = refreshStatus(display, generatedAt, state.poll, state.terminal);
-    const pageStatus = state.phase === 'error' ? [state.response ? '⚠ Refresh failed'
-      : `⚠ Execution unavailable · ${state.error.message}`, refreshText].filter(Boolean).join(' · ')
-      : state.response ? refreshText : 'Loading execution…';
-    inlineStatus(pollStatus, pageStatus, [refreshDetail, observed, error,
-      state.stale ? 'Previous observation shown.' : ''].filter(Boolean).join(' · '));
+    // Open sections whose own read failed; those a failed execution read left unread hold its error without failedIn.
+    const failedSections = detailTabs.filter(([key]) => state[key]?.open && state[key].error && state[key].failedIn);
+    const sectionErrors = failedSections.map(([key, label]) => `${label} unavailable · ${errorLabel(state[key].error, ' · ')}`);
+    const details = [observed, error, ...sectionErrors, state.stale ? 'Previous observation shown.' : ''];
+    // An ended execution has no retry to show, so a full read that failed (the execution, or an open section in it)
+    // says Failed; a section action that failed on its own keeps Ended and names the section in the title.
+    const refreshState = (state.phase === 'error' || failedSections.some(([key]) => state[key].failedIn === 'full'))
+      && state.terminal
+      ? { word: 'Failed', tone: 'stopped', detail: 'Refresh failed · Execution ended' }
+      : refreshStatus(state.poll, state.terminal);
+    if (state.response) dotStatus(pollStatus, refreshState, [...details, refreshState.detail]);
+    else inlineStatus(pollStatus, state.phase === 'error' ? `⚠ Execution unavailable · ${state.error.message}`
+      : 'Loading execution…', [...details, state.phase === 'error' ? refreshState.detail : ''].filter(Boolean).join(' · '));
     if (!state.response) clear();
     else if (state.response !== rendered) {
       const values = detailFields(state.response, display);
@@ -259,7 +266,7 @@ export function mountDetail(root, { api, metadata, executionId, appBase, monoton
   toggle.addEventListener('click', togglePolling);
   document.addEventListener('visibilitychange', visibilityChanged);
   load();
-  return { dispose() {
+  return { request: loader.request, streamChanged: loader.streamChanged, dispose() {
     loader.dispose();
     executableView.dispose();
     childView.dispose();

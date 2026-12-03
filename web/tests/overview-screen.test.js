@@ -6,6 +6,7 @@ import { filtersDOM } from './filters-dom.js';
 import { envelope, jsonResponse, trackStorageWrites, wireTime } from './fixtures.js';
 import { Node, overviewDOM } from './overview-dom.js';
 import { overviewPage, timelineFrom, timelineMetadata, timelinePage, timelineSummary, timelineTo } from './timeline-fixture.js';
+import { streamEnvironment } from './stream-environment.js';
 
 const settle = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
 const metadata = timelineMetadata();
@@ -38,12 +39,12 @@ function screenDOM(search = '') {
     statuses: () => filters.get('#status').children };
 }
 
-function serve(t, { paged = false } = {}) {
+function serve(t, { paged = false, meta = metadata } = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async url => {
     const resource = url.pathname.replace('/dashboard/api/v1/', ''), params = Object.fromEntries(url.searchParams);
     calls.push({ resource, params });
-    if (resource === 'meta') return jsonResponse(envelope(metadata));
+    if (resource === 'meta') return jsonResponse(envelope(meta));
     if (resource === 'server') return jsonResponse(envelope({ server_name: 'Server' }));
     if (resource === 'folders') return jsonResponse({ ...envelope([{ folder_id: '1', name: 'Folder', description: null }]),
       meta: { ...envelope().meta, from: null, to: null, limit: Number(params.limit), sort: 'name', direction: 'asc',
@@ -231,4 +232,40 @@ test('disposing the screen stops both sides', async t => {
   await settle();
   assert.equal(api.calls.length, reads);
   assert.equal(dom.window.location.search, '');
+});
+
+test('with live updates on, the page opens one stream, refreshes on its frames and closes it on disposal', async t => {
+  const dom = screenDOM(), live = streamEnvironment(dom.window, dom.list.document);
+  const api = serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } } });
+  const screen = mountOverviewScreen(dom.root);
+  t.after(screen.dispose);
+  const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+  await wait();
+  assert.equal(live.open().length, 1, 'one stream for the page');
+  assert.equal(live.sources[0].url, 'https://example.test/dashboard/api/v1/changes');
+  const lists = () => api.lists().length, loaded = lists();
+  live.resync();
+  await wait();
+  assert.equal(lists(), loaded + 1, 'the opening resync refreshes the page');
+  assert.equal(dom.list.get('poll-status').textContent, 'Live');
+  live.changes();
+  await wait();
+  assert.equal(lists(), loaded + 2);
+  screen.dispose();
+  assert.equal(live.open().length, 0);
+  await settle();
+  assert.equal(live.held.size, 0, 'its locks are released');
+  assert.deepEqual(live.errors, []);
+});
+
+test('with live updates on, a mount that fails leaves no stream or lock behind', async t => {
+  const dom = screenDOM(), live = streamEnvironment(dom.window, dom.list.document);
+  serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } } });
+  const query = dom.root.querySelector;
+  dom.root.querySelector = selector => selector === '[data-list-retry]' ? null : query(selector);
+  const screen = mountOverviewScreen(dom.root);
+  t.after(screen.dispose);
+  await settle();
+  assert.equal(dom.root.dataset.startup, 'error');
+  assert.equal(live.sources.length + live.held.size, 0);
 });

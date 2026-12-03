@@ -92,8 +92,18 @@ export function mountThemeChoice(root) {
 }
 
 export function inlineStatus(node, text, detail = '') {
+  delete node.dataset.tone;
   node.textContent = text;
   node.title = detail;
+}
+
+// A refresh state line (P5.3e): a dot in its tone and one word; the details, the observation time included, are in
+// its title.
+export function dotStatus(node, { word, tone }, details) {
+  node.dataset.tone = tone;
+  // A status region announces each change of its text, so an unchanged word is not written again.
+  if (node.textContent !== word) node.textContent = word;
+  node.title = details.filter(Boolean).join(' · ');
 }
 
 // Fixed top-layer panels share viewport clamping; CSS anchors are beyond Baseline 2025.

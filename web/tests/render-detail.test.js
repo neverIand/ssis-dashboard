@@ -18,7 +18,7 @@ import { overridePage } from './override-fixture.js';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const observations = (id = detailResponse().data.execution_id) => executablePage([executable('1', { execution_id: id })]);
 
-test('a running detail keeps its update clock during refresh and its observation and error details in the title', async t => {
+test('a running detail keeps its refresh state during refresh, with its observation and error details in the title', async t => {
   const dom = detailDOM(), pending = deferred();
   let delayed = false;
   const screen = mountDetail(dom.root, { metadata: metadata(), executionId: '17', appBase: '/app/', api: {
@@ -30,16 +30,16 @@ test('a running detail keeps its update clock during refresh and its observation
   t.after(screen.dispose); await settle();
   const status = dom.get('detail-poll-status');
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'false');
-  assert.equal(status.textContent, 'Updated 17:00:00');
-  assert.equal(status.title, 'Auto refresh on · Observed 2026-10-17 17:00:00');
+  assert.equal(status.textContent, 'Polling');
+  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
   delayed = true;
   dom.get('detail-refresh').dispatchEvent(new Event('click'));
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'true');
-  assert.equal(status.textContent, 'Updated 17:00:00');
-  assert.equal(status.title, 'Auto refresh on · Observed 2026-10-17 17:00:00 · Previous observation shown.');
+  assert.equal(status.textContent, 'Polling');
+  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Previous observation shown. · Live updates off; auto refresh on');
   pending.reject(new ApiError('http', { status: 503, requestId })); await settle();
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'false');
-  assert.equal(status.textContent, '⚠ Refresh failed · Updated 17:00:00 · retry scheduled');
+  assert.equal(status.textContent, 'Retrying');
   assert.match(status.title, /Previous observation shown/);
   assert.ok(status.title.includes(requestId));
 });
@@ -89,8 +89,8 @@ test('detail bootstrap needs no overview controls and requests metadata, detail 
   assert.equal(dom.get('active-elapsed').hidden, true);
   assert.equal(dom.field('created').textContent, '2026-10-17 17:00:00');
   assert.equal(dom.field('created').getAttribute('title'), response.data.created_at);
-  assert.equal(dom.get('detail-poll-status').textContent, 'Execution ended · updated 17:00:00');
-  assert.equal(dom.get('detail-poll-status').title, 'Observed 2026-10-17 17:00:00');
+  assert.equal(dom.get('detail-poll-status').textContent, 'Ended');
+  assert.equal(dom.get('detail-poll-status').title, 'Observed 2026-10-17 17:00:00 · Execution ended');
   dispose();
   assert.equal(dom.get('execution-detail').hidden, true);
   assert.equal(dom.field('package').textContent, 'Execution 9223372036854775807');
@@ -198,8 +198,10 @@ test('transient refresh is labeled with its old observation time; denial clears 
   dom.get('detail-refresh').dispatchEvent(new Event('click'));
   await settle();
   assert.equal(dom.get('execution-detail').hidden, false);
-  assert.equal(dom.get('detail-status').textContent, '⚠ Refresh failed · Execution ended · updated 17:00:00');
+  assert.equal(dom.get('detail-status').textContent, 'Failed');
+  assert.equal(dom.get('detail-status').dataset.tone, 'stopped');
   assert.match(dom.get('detail-status').title, /Previous observation shown/);
+  assert.match(dom.get('detail-status').title, /Refresh failed · Execution ended$/);
   assert.match(dom.get('detail-poll-status').title, /^Observed 2026-10-17 17:00:00 ·/);
   assert.ok(dom.get('detail-poll-status').title.includes(requestId));
   failure = new ApiError('http', { status: 403, requestId });
@@ -212,6 +214,7 @@ test('transient refresh is labeled with its old observation time; denial clears 
   assert.doesNotMatch(dom.root.textContent, /Main\.dtsx|succeeded/);
   assert.ok(!dom.get('detail-poll-status').title.includes('Observed'));
   assert.match(dom.get('detail-poll-status').textContent, /Execution unavailable/);
+  assert.match(dom.get('detail-poll-status').title, /Refresh failed · Execution ended$/, 'the refresh rule stays in the title');
   t.mock.timers.tick(60000);
   await settle();
   assert.equal(attempts, 3);
@@ -340,7 +343,7 @@ test('ended detail disables Pause with an explanation, ignores visible return an
   assert.equal(toggle.getAttribute('aria-label'), 'Automatic refresh is off for an ended execution');
   assert.equal(toggle.title, toggle.getAttribute('aria-label'));
   assert.equal(dom.get('detail-refresh').disabled, false);
-  assert.equal(dom.get('detail-poll-status').textContent, 'Execution ended · updated 17:00:00');
+  assert.equal(dom.get('detail-poll-status').textContent, 'Ended');
   toggle.dispatchEvent(new Event('click'));
   assert.equal(dom.window.history.state, null);
   for (const state of ['hidden', 'visible']) {
@@ -398,8 +401,7 @@ test('a later running read restores the toggle and respects the retained user pa
     assert.equal(toggle.disabled, false);
     assert.equal(toggle.getAttribute('aria-label'), paused ? 'Resume auto refresh' : 'Pause auto refresh');
     assert.equal(toggle.title, toggle.getAttribute('aria-label'));
-    assert.equal(dom.get('detail-poll-status').textContent,
-      paused ? 'Updated 17:00:00 · auto refresh paused' : 'Updated 17:00:00');
+    assert.equal(dom.get('detail-poll-status').textContent, paused ? 'Paused' : 'Polling');
     t.mock.timers.tick(30000);
     await settle();
     assert.equal(reads, paused ? 6 : 8);
@@ -475,7 +477,7 @@ test('G3: an ended execution hides Pause and says when it was read; a running on
   const ended = detail(t, detailResponse('17'));
   await flush(); await flush();
   assert.equal(ended.get('detail-poll-toggle').hidden, true);
-  assert.equal(ended.get('detail-poll-status').textContent, 'Execution ended · updated 17:00:00');
+  assert.equal(ended.get('detail-poll-status').textContent, 'Ended');
   const running = detail(t, runningDetailResponse('17'));
   await flush(); await flush();
   assert.equal(running.get('detail-poll-toggle').hidden, false);
@@ -598,13 +600,13 @@ function screen(t, { tab = 'history', read = () => historyPage(), response = () 
   return { ...dom, calls, view };
 }
 
-test('detail status titles include the refresh mode only when the visible status omits it', async t => {
+test('detail status titles carry the observation time and the refresh state', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const dom = screen(t, { response: () => runningDetailResponse('17') }); await flush();
   for (const [index, mode] of ['on', 'paused', 'on'].entries()) {
     const status = dom.get('detail-poll-status');
-    assert.equal(status.textContent, `Updated 17:00:00${mode === 'paused' ? ' · auto refresh paused' : ''}`);
-    assert.equal(status.title, (mode === 'on' ? 'Auto refresh on · ' : '') + 'Observed 2026-10-17 17:00:00');
+    assert.equal(status.textContent, mode === 'paused' ? 'Paused' : 'Polling');
+    assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · ' + (mode === 'paused' ? 'Auto refresh paused' : 'Live updates off; auto refresh on'));
     if (index < 2) { clickNode(dom.get('detail-poll-toggle')); t.mock.timers.tick(0); await flush(); }
   }
   assert.equal(dom.calls.length, 4);

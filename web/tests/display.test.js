@@ -133,29 +133,26 @@ test('display text is independent of zh-CN and non-Latin default locales', t => 
   }
 });
 
-for (const [mode, failures, visibleMode, detail] of [
-  ['idle', 0, '', ''],
-  ['scheduled', 0, '', 'Auto refresh on'],
-  ['scheduled', 1, 'retry scheduled', ''],
-  ['paused', 0, 'auto refresh paused', ''],
-  ['hidden', 0, 'auto refresh paused (tab hidden)', ''],
-  ['updating', 0, '', 'Auto refresh on'],
-  ['updating', 1, '', 'Auto refresh on'],
-  ['blocked', 0, 'auto refresh stopped', ''],
+// The refresh state is a word and a dot's tone (P5.3e); the page puts the observation time in the title.
+for (const [mode, failures, word, tone, detail] of [
+  ['idle', 0, 'Polling', 'idle', 'Live updates off; auto refresh on'],
+  ['scheduled', 0, 'Polling', 'idle', 'Live updates off; auto refresh on'],
+  ['updating', 0, 'Polling', 'idle', 'Live updates off; auto refresh on'],
+  ['scheduled', 1, 'Retrying', 'waiting', 'Refresh failed; retry scheduled'],
+  ['updating', 1, 'Retrying', 'waiting', 'Refresh failed; retrying now'],
+  ['paused', 0, 'Paused', 'idle', 'Auto refresh paused'],
+  ['hidden', 0, 'Paused', 'idle', 'Auto refresh paused (tab hidden)'],
+  ['blocked', 1, 'Stopped', 'stopped', 'Auto refresh stopped; use Refresh'],
 ]) {
-  test(`refresh indicator: ${mode}, failures ${failures}, with and without an observation`, () => {
-    assert.deepEqual(refreshStatus(display, wireTime, { mode, failures }),
-      [`Updated 17:00:00${visibleMode ? ` · ${visibleMode}` : ''}`, detail]);
-    assert.deepEqual(refreshStatus(display, null, { mode, failures }),
-      [visibleMode.charAt(0).toUpperCase() + visibleMode.slice(1), detail]);
+  test(`refresh state: ${mode}, failures ${failures}, without live updates`, () => {
+    assert.deepEqual(refreshStatus({ mode, failures }), { word, tone, detail });
   });
 }
 
-test('an ended execution has a compact status independent of pause, visibility and retry state', () => {
+test('an ended execution says Ended whatever its pause, visibility and retry state', () => {
   for (const mode of ['idle', 'paused', 'hidden', 'blocked', 'scheduled', 'updating']) {
-    assert.deepEqual(refreshStatus(display, wireTime, { mode, failures: 1 }, true),
-      ['Execution ended · updated 17:00:00', '']);
-    assert.deepEqual(refreshStatus(display, null, { mode }, true), ['Execution ended', '']);
+    assert.deepEqual(refreshStatus({ mode, failures: 1, stream: { phase: 'live', covered: true } }, true),
+      { word: 'Ended', tone: 'idle', detail: 'Execution ended' });
   }
 });
 
