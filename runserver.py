@@ -9,7 +9,7 @@ from flask.helpers import get_debug_flag
 
 from dashboard import create_app
 from dashboard.detector import start_for_process
-from dashboard.stream import enable_stream
+from dashboard.stream import StreamingRequestHandler, enable_stream
 
 app = create_app()
 
@@ -26,12 +26,13 @@ def serve(app, env=environ, run=None, register_exit=atexit.register):
     except ValueError:
         port = 5555
     debug = get_debug_flag() if 'FLASK_DEBUG' in env else app.debug
-    # The change-stream prototype is served only from this development entry point.
-    enable_stream(app)
+    # The change stream is served only from this development entry point, whose request handler owns its
+    # write path (progress deadline, teardown); other requests are handled as before.
+    options = {'request_handler': StreamingRequestHandler} if enable_stream(app) else {}
     detector = start_for_process(app, reloader=debug, environ=env)
     if detector is not None:
         register_exit(detector.stop)
-    (run or app.run)(host, port, threaded=True, debug=debug, use_reloader=debug)
+    (run or app.run)(host, port, threaded=True, debug=debug, use_reloader=debug, **options)
     return detector
 
 

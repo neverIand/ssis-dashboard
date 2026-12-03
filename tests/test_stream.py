@@ -8,7 +8,8 @@ from werkzeug.test import EnvironBuilder
 
 from dashboard import create_app, stream
 from dashboard.changes import Limits
-from dashboard.stream import HEARTBEAT, RETRY, Slots, changes_data, enable_stream, frame, frames, validate_config
+from dashboard.stream import (HEARTBEAT, RETRY, STALE_RETRY, Slots, changes_data, enable_stream, frame, frames,
+                              validate_config)
 from tests.test_detector import CONFIG, Clock, Fake, Running
 
 GEN = '0123456789abcdef'
@@ -63,14 +64,14 @@ class FrameTableTests(unittest.TestCase):
                          b'event: stale\nid:\ndata: {"reason":"detector"}\n\n')
         self.assertEqual(frame('changes', {'ids': []}, cursor=cur(3)),
                          b'event: changes\nid: 0123456789abcdef:3\ndata: {"ids":[]}\n\n')
-        self.assertEqual((HEARTBEAT, RETRY), (b':\n\n', b'retry: 1000\n\n'))
+        self.assertEqual((HEARTBEAT, RETRY, STALE_RETRY), (b':\n\n', b'retry: 1000\n\n', b'retry: 30000\n\n'))
 
     def test_an_unhealthy_detector_sends_stale_with_an_empty_id_and_ends(self):
         clock = Clock()
         script = Script(clock, [result(health=SICK)])
         out = run(script, cur(4))
-        self.assertEqual([(end, parse(data)) for end, data in out],
-                         [('stale', {'event': 'stale', 'id': '', 'data': '{"reason":"detector"}'})])
+        # The first probe backoff comes first, so a page that keeps the source open does not reconnect every second.
+        self.assertEqual(out, [('stale', b'retry: 30000\n\nevent: stale\nid:\ndata: {"reason":"detector"}\n\n')])
 
     def test_opening_without_a_usable_cursor_resyncs_and_reads_at_once(self):
         for header, reason in ((None, 'subscribe'), ('garbage', 'subscribe'), (GEN.upper() + ':1', 'subscribe'),
@@ -206,6 +207,21 @@ class EndpointTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_config({**base, **bad})
 
+    def test_runserver_passes_the_streaming_handler_only_with_the_stream_enabled(self):
+        import runserver
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                app = create_app({'CHANGE_DETECTION_ENABLED': enabled, 'CHANGE_STREAM_ENABLED': enabled})
+                d = app.extensions.get('change_detector')
+                if d is not None:
+                    d._read_seed, d._read_poll = Fake().read_seed, Fake().read_poll
+                calls = []
+                detector = runserver.serve(app, env={'WERKZEUG_RUN_MAIN': 'true'},
+                                           run=lambda *a, **k: calls.append(k), register_exit=lambda f: None)
+                if detector is not None:
+                    self.assertTrue(detector.stop(timeout=5))
+                self.assertEqual(calls[0].get('request_handler'), stream.StreamingRequestHandler if enabled else None)
+
     def test_meta_reports_the_stream_only_where_it_is_served(self):
         def flag(app):
             return app.test_client().get('/api/v1/meta').json['data']['capabilities']['change_stream']
@@ -245,7 +261,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual((response.status_code, response.mimetype, response.headers['Cache-Control'],
                           response.headers['X-Accel-Buffering']), (200, 'text/event-stream', 'no-store', 'no'))
         self.assertTrue(response.headers['X-Request-ID'])
-        self.assertEqual(parse(response.data), {'event': 'stale', 'id': '', 'data': '{"reason":"detector"}'})
+        self.assertEqual(response.data, STALE_RETRY + frame('stale', {'reason': 'detector'}, cursor=''))
 
     def test_capacity_is_refused_before_any_frame(self):
         app, _ = stream_app(CHANGE_STREAM_MAX_STREAMS=1)
@@ -349,6 +365,300 @@ class EndpointTests(unittest.TestCase):
                 self.assertEqual(data.count(b'event: changes'), 2)
                 self.assertTrue(data.endswith(RETRY if name == 'retry' else b'{"reason":"detector"}\n\n'))
         self.assertEqual(app.extensions['change_stream']['slots'].open, 0)
+
+
+class _Connection:
+    """A socket stand-in for the request handler: records timeouts, options and close; recv() is scripted."""
+
+    def __init__(self, recv=()):
+        self.timeouts, self.options, self.closed, self._recv = [], [], False, list(recv)
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+    def setsockopt(self, *args):
+        self.options.append(args)
+
+    def close(self):
+        self.closed = True
+
+    def recv(self, size):
+        result = self._recv.pop(0)          # an unscripted recv() is a test failure (IndexError)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+class _Inner:
+    """The wrapped socket writer: each write takes `seconds` on the clock or raises."""
+
+    def __init__(self, clock, steps):
+        self.clock, self.steps, self.closed, self.calls = clock, list(steps), False, 0
+
+    def write(self, data):
+        self.calls += 1
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        self.clock.now += step
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class _Handler:
+    progress_seconds = 30
+
+    def __init__(self):
+        self.stream_port, self.connection = stream._Port(), _Connection()
+
+
+class _Attached:
+    deferred = False
+
+
+class WritePathTests(unittest.TestCase):
+    """Plan item 3's development-server write path: StreamingRequestHandler, its writer and its reader."""
+
+    def writer(self, steps, *, idle=0.0):
+        clock = Clock()
+        handler = _Handler()
+        inner = _Inner(clock, steps)
+        writer = stream._StreamWriter(handler, inner)
+        with mock.patch.object(stream.time, 'monotonic', clock):
+            handler.stream_port.attach(_Attached())
+        clock.now += idle
+        return clock, handler, writer, inner
+
+    def test_each_write_gets_what_remains_of_the_deadline_since_the_last_completed_write(self):
+        # Idle for a heartbeat interval, then a chunk whose first write takes 10 s and whose second blocks.
+        clock, handler, writer, _ = self.writer([10.0, TimeoutError('timed out')], idle=15.0)
+        with mock.patch.object(stream.time, 'monotonic', clock):
+            writer.write(b'3\r\n')
+            with self.assertRaises(TimeoutError):
+                writer.write(b':\n\n')
+        self.assertEqual(handler.connection.timeouts, [15.0, 30.0])
+        self.assertEqual(handler.stream_port.progress, 25.0, 'a failed write is no progress')
+
+    def test_a_spent_deadline_ends_the_stream_without_writing_and_only_a_written_terminal_chunk_counts(self):
+        clock, handler, writer, inner = self.writer([], idle=30.0)
+        with mock.patch.object(stream.time, 'monotonic', clock), self.assertRaises(TimeoutError):
+            writer.write(b':\n\n')
+        self.assertEqual((handler.connection.timeouts, inner.calls), ([], 0))
+        clock, handler, writer, _ = self.writer([TimeoutError('timed out'), 0.0])
+        with mock.patch.object(stream.time, 'monotonic', clock):
+            with self.assertRaises(TimeoutError):
+                writer.write(b'0\r\n\r\n')
+            self.assertFalse(handler.stream_port.terminal_written)
+            writer.write(b'0\r\n\r\n')
+        self.assertTrue(handler.stream_port.terminal_written)
+
+    def test_requests_without_a_stream_are_written_and_read_as_before(self):
+        clock, handler = Clock(), _Handler()
+        writer = stream._StreamWriter(handler, _Inner(clock, [1.0]))
+        inner = mock.Mock(read=mock.Mock(return_value=b'body'), readline=mock.Mock(return_value=b'GET / HTTP/1.1\r\n'))
+        reader = stream._StreamReader(handler, inner)
+        writer.write(b'HTTP/1.1 200 OK\r\n')
+        self.assertEqual((handler.connection.timeouts, reader.read(10), reader.readline(65537)),
+                         ([], b'body', b'GET / HTTP/1.1\r\n'))
+        handler.stream_port.attach(_Attached())
+        self.assertEqual(reader.read(10_000_000), b'', "after a stream, Werkzeug's drain ends at once")
+        self.assertEqual(inner.read.call_count, 1)
+
+    def test_the_heartbeat_must_be_shorter_than_the_progress_deadline(self):
+        base = {'CHANGE_DETECTION_ENABLED': True, 'CHANGE_STREAM_ENABLED': True, 'CHANGE_STREAM_NAMES_IDS': False,
+                'CHANGE_STREAM_MAX_STREAMS': 4, 'CHANGE_STREAM_LIFETIME_SECONDS': 300, 'CHANGE_STREAM_HEARTBEAT_SECONDS': 29}
+        validate_config(base)
+        with self.assertRaisesRegex(ValueError, 'HEARTBEAT'):
+            validate_config({**base, 'CHANGE_STREAM_HEARTBEAT_SECONDS': stream.PROGRESS_SECONDS})
+
+    def teardown(self, connection, *, terminal, ended_ago=0.0, generator_end=True):
+        """Run the handler's finish() on stand-ins: (slots open before it, after it, connection, outcomes)."""
+        app, _ = stream_app()
+        slots = app.extensions['change_stream']['slots']
+        handler = stream.StreamingRequestHandler.__new__(stream.StreamingRequestHandler)
+        handler.connection, handler.close_wait_seconds = connection, 0.2
+        handler.wfile, handler.rfile = _Inner(Clock(), []), _Inner(Clock(), [])
+        handler.stream_port = stream._Port()
+        with app.test_request_context('/api/v1/changes'):
+            handler.stream_port.attach(stream._Stream(app, slots.acquire()))
+        handler.stream_port.terminal_written = terminal
+        with self.assertLogs(app.logger, level='INFO') as logs:
+            if generator_end:
+                handler.stream_port.stream.finish('lifetime')
+                handler.stream_port.stream.ended -= ended_ago
+            before = slots.open
+            handler.finish()
+        return before, slots.open, connection, [line['outcome'] for line in closed_lines(logs)]
+
+    def test_a_stream_without_its_terminal_chunk_is_reset_at_once_and_its_slot_released(self):
+        # Also a response that was never iterated and never closed: only the handler ends and releases it.
+        before, after, connection, outcomes = self.teardown(_Connection(), terminal=False, generator_end=False)
+        self.assertEqual((before, after, connection.closed, outcomes), (1, 0, True, ['handler']))
+        self.assertEqual(connection.options[0][:2], (stream.socket.SOL_SOCKET, stream.socket.SO_LINGER))
+
+    def test_a_complete_stream_holds_its_slot_through_the_close_wait_and_is_reset_in_every_case(self):
+        for reader in (b'', TimeoutError('timed out'), ConnectionResetError()):
+            with self.subTest(reader=reader):
+                before, after, connection, outcomes = self.teardown(_Connection([reader]), terminal=True)
+                self.assertEqual((before, after, connection.closed, outcomes), (1, 0, True, ['lifetime']))
+                self.assertEqual(len(connection.options), 1, 'linger 0')
+
+    def test_the_close_wait_never_passes_the_reclaim_deadline(self):
+        # The stream ended 30 s ago (a terminal chunk that took the whole progress deadline): no wait at all.
+        before, after, connection, _ = self.teardown(_Connection(), terminal=True, ended_ago=30.0)
+        self.assertEqual((before, after, connection.closed, connection.timeouts), (1, 0, True, []))
+
+
+class _Flood:
+    """A detector stand-in: an opening resync, then one change on every read, at once."""
+
+    def __init__(self):
+        self.n = 0
+
+    def read_with_health(self, after, timeout):
+        self.n += 1
+        return {'events': [] if after is None else [changed(1)], 'next': cur(self.n), 'resync': after is None,
+                'health': HEALTHY}
+
+
+class LoopbackWritePathTests(unittest.TestCase):
+    """StreamingRequestHandler on a real loopback server: a 1 s progress deadline, a 0.5 s close wait and 16 KiB
+    socket buffers, so a reader that stops fills them quickly. Teardown is observed through shutdown_request()."""
+
+    def serve(self, detector, *, close_wait=0.5, **config):
+        import socket
+        import threading
+
+        from werkzeug.serving import make_server
+
+        class Handler(stream.StreamingRequestHandler):
+            progress_seconds = 1.0
+            close_wait_seconds = close_wait
+            seen = []
+            waiting = threading.Event()             # set when a handler enters its close wait
+
+            def setup(self):
+                super().setup()
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+
+            def _reader_closed(self, stream_):
+                self.waiting.set()
+                closed = super()._reader_closed(stream_)
+                self.seen.append(closed)
+                return closed
+
+        app, _ = stream_app(**config)
+        app.extensions['change_detector'] = detector
+        server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Handler)
+        done = []
+        shutdown_request = server.shutdown_request
+
+        def recorded(request):
+            shutdown_request(request)
+            done.append(time.monotonic())
+        server.shutdown_request = recorded
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.server, self.done, self.seen, self.waiting = server, done, Handler.seen, Handler.waiting
+        return app.extensions['change_stream']['slots']
+
+    def reader(self):
+        import socket
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        sock.connect(('127.0.0.1', self.server.server_port))
+        self.addCleanup(sock.close)
+        sock.sendall(b'GET /api/v1/changes HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+        return sock
+
+    def torn_down(self, count, seconds):
+        end = time.monotonic() + seconds
+        while len(self.done) < count and time.monotonic() < end:
+            time.sleep(0.02)
+        return len(self.done) >= count
+
+    def read_to_end(self, sock):
+        """Read to the terminal chunk, which ends the response for a browser, or to the connection's end."""
+        sock.settimeout(5)
+        data = b''
+        while not data.endswith(b'\r\n0\r\n\r\n') and (chunk := sock.recv(1 << 20)):
+            data += chunk
+        return data
+
+    def test_a_reader_that_stops_reading_is_reset_after_the_progress_deadline(self):
+        slots = self.serve(_Flood())
+        began = time.monotonic()
+        with mock.patch.object(stream, 'MAX_STREAM_BYTES', 1 << 30):
+            sock = self.reader()
+            self.assertTrue(self.torn_down(1, 20), 'the blocked stream was never torn down')
+        self.assertLess(self.done[0] - began, 10)
+        self.assertEqual((slots.open, self.seen), (0, []), 'no close wait for a stream without its terminal chunk')
+        with self.assertRaises(ConnectionResetError):
+            self.read_to_end(sock)
+            sock.recv(1)
+
+    def test_a_complete_stream_waits_for_the_reader_to_close_and_resets_one_that_does_not(self):
+        sick = Script(Clock(), [result(health=SICK)] * 2)
+        slots = self.serve(sick)
+        sock = self.reader()
+        data = self.read_to_end(sock)
+        self.assertTrue(data.endswith(b'retry: 30000\n\n'
+                                      b'event: stale\nid:\ndata: {"reason":"detector"}\n\n\r\n0\r\n\r\n'), data[-120:])
+        sock.close()                              # as EventSource does once the terminal chunk arrives
+        self.assertTrue(self.torn_down(1, 5))
+        self.assertEqual((self.seen, slots.open), ([True], 0))
+        quiet = self.reader()                     # never read and never closed
+        began = time.monotonic()
+        self.assertTrue(self.torn_down(2, 5))
+        self.assertGreaterEqual(self.done[1] - began, 0.4, 'the close wait came first')
+        self.assertEqual((self.seen, slots.open), ([True, False], 0))
+        with self.assertRaises(ConnectionResetError):
+            self.read_to_end(quiet)               # Windows drops the unread bytes with the reset
+            quiet.recv(1)                         # elsewhere they may still arrive first
+
+    def test_the_cap_counts_a_connection_in_its_close_wait(self):
+        sick = Script(Clock(), [result(health=SICK)] * 3)
+        slots = self.serve(sick, close_wait=2.0, CHANGE_STREAM_MAX_STREAMS=1)
+        self.reader()                             # completes at once, then waits for a close that never comes
+        self.assertTrue(self.waiting.wait(5), 'the first stream never reached its close wait')
+        second = self.reader()
+        self.assertIn(b' 503 ', self.read_to_end(second).split(b'\r\n', 1)[0] + b' ')
+        self.assertTrue(self.torn_down(2, 5))
+        self.assertEqual(slots.open, 0)
+
+    def test_a_failing_opening_read_reaches_the_client_as_an_ordinary_problem_response(self):
+        class Broken:
+            def read_with_health(self, after, timeout):
+                raise RuntimeError('opening read failed')
+        slots = self.serve(Broken())
+        sock = self.reader()
+        sock.settimeout(5)
+        data = b''
+        while chunk := sock.recv(65536):
+            data += chunk
+        self.assertTrue(data.startswith(b'HTTP/1.1 500'), data[:60])
+        self.assertIn(b'"code":"internal_error"', data)
+        self.assertEqual((slots.open, self.seen), (0, []))
+
+    def test_a_stream_dropped_before_its_first_write_still_ends_its_request_loop(self):
+        slots = self.serve(_Flood())
+        app = self.server.app
+        inner = app.wsgi_app
+
+        def failing(environ, start_response):
+            inner(environ, start_response)        # the view attaches its stream, then the server fails
+            raise TimeoutError('dropped before the first write')
+        app.wsgi_app = failing
+        sock = self.reader()                      # keeps its end open and sends nothing more
+        self.assertTrue(self.torn_down(1, 5), 'the handler waited for another request with the slot held')
+        self.assertEqual(slots.open, 0)
+        sock.close()
 
 
 if __name__ == '__main__':

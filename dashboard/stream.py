@@ -1,31 +1,40 @@
-"""P5.2 change-stream prototype: GET /api/v1/changes as Server-Sent Events, notification-only.
+"""Change stream: GET /api/v1/changes as Server-Sent Events, notification-only (Phase 5, P5.3).
 
 Development server only, loopback peers only, off by default (CHANGE_STREAM_ENABLED). A stream holds a
 thread but never a database connection: it waits on the detector's condition and picks one frame per
 read by the frame table of the P5.2 record (docs/MODERNIZATION_PLAN.md, Production live updates).
+StreamingRequestHandler, which runserver.py passes to app.run, owns an accepted stream's write path.
 """
 
 import itertools
 import json
 import logging
+import os
 import re
+import socket
+import struct
 import threading
 import time
 
 from flask import current_app, request
 from werkzeug.exceptions import Forbidden, NotFound
+from werkzeug.serving import WSGIRequestHandler
 
 from dashboard.observability import log_event, request_id
 
 _CURSOR = re.compile(r'[0-9a-f]{16}:[0-9]{1,18}')
 _LOOPBACK = frozenset({'127.0.0.1', '::1'})
 RETRY_MILLISECONDS = 1000
+STALE_RETRY_MILLISECONDS = 30000   # the first probe backoff (budget 15), for a page that does not close the source
+PROGRESS_SECONDS = 30               # budget 12: each write must complete within this of the last completed write
+RECLAIM_SECONDS = 30                # budget 13: a stream's connection is gone within this of the stream ending
+CLOSE_WAIT_SECONDS = 5              # after a complete stream, how long the reader has to close before the reset
 MAX_STREAM_BYTES = 256 * 1024   # end with a retry hint before this much output
 MAX_NAMED_IDS = 100             # a larger batch asks for a refresh of everything shown
 _SETTINGS = {  # name: (lowest, highest)
     'CHANGE_STREAM_MAX_STREAMS': (1, 64),
     'CHANGE_STREAM_LIFETIME_SECONDS': (10, 3600),
-    'CHANGE_STREAM_HEARTBEAT_SECONDS': (1, 300),
+    'CHANGE_STREAM_HEARTBEAT_SECONDS': (1, PROGRESS_SECONDS - 1),   # an idle stream must write before its deadline
 }
 
 
@@ -91,6 +100,7 @@ def frame(event, data, *, cursor=None):
 
 HEARTBEAT = b':\n\n'
 RETRY = f'retry: {RETRY_MILLISECONDS}\n\n'.encode('ascii')
+STALE_RETRY = f'retry: {STALE_RETRY_MILLISECONDS}\n\n'.encode('ascii')
 
 
 def changes_data(events, names_ids):
@@ -119,7 +129,7 @@ def frames(detector, header_cursor, *, deadline, heartbeat, names_ids, clock=tim
         if run is None:
             run = health['run']
         if not health['healthy'] or health['run'] != run:
-            data, end = frame('stale', {'reason': 'detector'}, cursor=''), 'stale'
+            data, end = STALE_RETRY + frame('stale', {'reason': 'detector'}, cursor=''), 'stale'
         else:
             end = None
             events = result['events']
@@ -151,11 +161,12 @@ def frames(detector, header_cursor, *, deadline, heartbeat, names_ids, clock=tim
 
 
 # Room kept for the longest frame that ends a stream, so the total never passes MAX_STREAM_BYTES.
-_FINAL_RESERVE = max(len(RETRY), len(frame('stale', {'reason': 'detector'}, cursor='')))
+_FINAL_RESERVE = max(len(RETRY), len(STALE_RETRY + frame('stale', {'reason': 'detector'}, cursor='')))
 
 
 class _Stream:
-    """One stream's slot and log line: finish() releases and logs once, whichever path ends it."""
+    """One stream's slot and log line: finish() logs once, whichever path ends it, and releases the slot unless
+    the development server's request handler holds it until its teardown (deferred), which then calls release()."""
 
     def __init__(self, app, slot):
         self.app, self.slot = app, slot
@@ -164,15 +175,22 @@ class _Stream:
         # One deadline for the frame source and the body, so no frame is sent after it.
         self.deadline = self.began + app.config['CHANGE_STREAM_LIFETIME_SECONDS']
         self.sent = self.count = 0
+        self.ended = None           # monotonic time of the first finish()
+        self.deferred = False
         self._done = threading.Lock()
         self._finished = False
+
+    def release(self):
+        self.slot.release()         # acts once
 
     def finish(self, outcome):
         with self._done:
             if self._finished:
                 return
             self._finished = True
-        self.slot.release()
+            self.ended = time.monotonic()
+        if not self.deferred:
+            self.release()
         with self.app.app_context():
             log_event('change_stream_closed', level=logging.INFO, request_id=self.request_id, outcome=outcome,
                       frames=self.count, bytes=self.sent,
@@ -234,7 +252,151 @@ def changes():
     response.headers['X-Accel-Buffering'] = 'no'
     # A response that is never iterated still returns its slot and logs; finish() acts once.
     response.call_on_close(lambda: stream.finish('not_started'))
+    # Only an accepted stream gets the development server's write path; an error above is an ordinary response.
+    port = request.environ.get(_PORT)
+    if port is not None:
+        port.attach(stream)
     return response
+
+
+_PORT = 'dashboard.change_stream_port'
+_TERMINAL_CHUNK = b'0\r\n\r\n'   # Werkzeug ends every chunked response with it
+
+
+class _Port:
+    """Links the development server's request handler with the stream its request opened (if any)."""
+
+    def __init__(self):
+        self.stream = None
+        self.progress = None            # monotonic time of the last completed write
+        self.terminal_written = False
+
+    def attach(self, stream):
+        stream.deferred = True      # the handler holds the slot until its teardown, so the cap counts it
+        self.stream, self.progress = stream, time.monotonic()
+
+
+class _StreamWriter:
+    """The handler's socket writer. Once a stream is attached, every write gets what remains of the progress
+    deadline since the last completed write as its send timeout; time with nothing to write uses it up too, and a
+    write whose deadline is already spent ends the stream unwritten. Werkzeug writes a chunk with up to four
+    writes, and each is bounded this way."""
+
+    def __init__(self, handler, inner):
+        self.handler, self.inner = handler, inner
+
+    def write(self, data):
+        port = self.handler.stream_port
+        if port.stream is None:
+            return self.inner.write(data)
+        remaining = port.progress + self.handler.progress_seconds - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('change stream progress deadline')   # Werkzeug drops the connection
+        self.handler.connection.settimeout(remaining)
+        result = self.inner.write(data)     # TimeoutError past the deadline, as above
+        port.progress = time.monotonic()
+        if data == _TERMINAL_CHUNK:
+            port.terminal_written = True
+        return result
+
+    def flush(self):
+        return self.inner.flush()
+
+    def close(self):
+        return self.inner.close()
+
+    @property
+    def closed(self):
+        return self.inner.closed
+
+
+class _StreamReader:
+    """The handler's read file. Once a stream is attached it reads as at its end, so Werkzeug's post-response
+    drain, which would wait under the send timeout, returns at once; a stream request has no body."""
+
+    def __init__(self, handler, inner):
+        self.handler, self.inner = handler, inner
+
+    def read(self, *args):
+        return b'' if self.handler.stream_port.stream is not None else self.inner.read(*args)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def _linger_zero(sock):
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('HH' if os.name == 'nt' else 'ii', 1, 0))
+
+
+class StreamingRequestHandler(WSGIRequestHandler):
+    """Development-server handler that owns the teardown of an accepted change stream (plan item 3).
+
+    After a complete stream (its terminal chunk written) the reader gets until CLOSE_WAIT_SECONDS, and never past
+    RECLAIM_SECONDS after the stream ended, to close its end, as EventSource does once the terminal chunk arrives.
+    Then, and at once for a stream that did not complete, the connection closes abortively: an end of file shows
+    only that the reader stopped sending, so a graceful close could leave unsent bytes behind a reader that
+    half-closed and stopped reading. The reset needs linger 0 and a close before socketserver's shutdown(): on
+    Windows a linger-0 close after shutdown() is graceful. The handler holds the stream's slot until then, so the
+    per-process cap also counts connections in the close wait, and it releases the slot even where Werkzeug skips
+    the response's close(). Other requests are unaffected."""
+
+    progress_seconds = PROGRESS_SECONDS
+    reclaim_seconds = RECLAIM_SECONDS
+    close_wait_seconds = CLOSE_WAIT_SECONDS
+
+    def setup(self):
+        super().setup()
+        self.stream_port = _Port()
+        self.wfile = _StreamWriter(self, self.wfile)
+        self.rfile = _StreamReader(self, self.rfile)
+
+    def make_environ(self):
+        environ = super().make_environ()
+        environ[_PORT] = self.stream_port
+        return environ
+
+    def run_wsgi(self):
+        try:
+            super().run_wsgi()
+        finally:
+            # A stream request is the connection's last, even when Werkzeug dropped it before sending
+            # "Connection: close"; otherwise the handler would wait for another request with the slot held.
+            if self.stream_port.stream is not None:
+                self.close_connection = True
+
+    def _reader_closed(self, stream):
+        """Wait, within the close wait and the reclaim deadline, for the reader's end of file."""
+        now = time.monotonic()
+        deadline = min(now + self.close_wait_seconds, (stream.ended or now) + self.reclaim_seconds)
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(remaining)
+                if not self.connection.recv(4096):
+                    return True
+        except OSError:
+            pass
+        return False
+
+    def finish(self):
+        stream = self.stream_port.stream
+        try:
+            if stream is not None:
+                if self.stream_port.terminal_written:
+                    self._reader_closed(stream)
+                try:
+                    _linger_zero(self.connection)
+                    # The read file still holds the socket, so the real close happens in super().finish(),
+                    # before socketserver's shutdown(), which then fails on the closed socket (ignored).
+                    self.connection.close()
+                except OSError:
+                    pass
+        finally:
+            try:
+                super().finish()
+            finally:
+                if stream is not None:
+                    stream.finish('handler')    # logs only if nothing else ended the stream
+                    stream.release()
 
 
 def register_stream(app):

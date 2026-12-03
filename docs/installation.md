@@ -79,7 +79,7 @@ Set `CONNECTION_STRING['main']` to the approved SSISDB connection using an insta
 | `CHANGE_DETECTION_INTERVAL_SECONDS` | `5` | Poll interval, 1–300 seconds; after failures the wait doubles, up to 60 seconds or the interval if longer |
 | `CHANGE_STREAM_ENABLED` | `False` | Development change stream (Phase 5): `GET /api/v1/changes` as Server-Sent Events for loopback peers, served only when `runserver.py` starts the app, which `/meta` then reports as `capabilities.change_stream`; requires `CHANGE_DETECTION_ENABLED`. `wsgi.py` never serves it. Not for shared hosting ([contract](API_CONTRACT.md#change-stream)) |
 | `CHANGE_STREAM_NAMES_IDS` | `False` | Let `changes` frames name execution IDs; otherwise a frame for a batch with events asks for a refresh of everything shown |
-| `CHANGE_STREAM_MAX_STREAMS` / `_LIFETIME_SECONDS` / `_HEARTBEAT_SECONDS` | `4` / `300` / `15` | Streams per process (1–64; more get 503 `stream_capacity`), stream lifetime (10–3600 s) and heartbeat (1–300 s, shorter than the lifetime) |
+| `CHANGE_STREAM_MAX_STREAMS` / `_LIFETIME_SECONDS` / `_HEARTBEAT_SECONDS` | `4` / `300` / `15` | Streams per process (1–64; more get 503 `stream_capacity`), stream lifetime (10–3600 s) and heartbeat (1–29 s, shorter than the lifetime and the 30 s progress deadline) |
 | `API_CURSOR_SECRET_KEY` | `None` | Paging-cursor signing secret, at least 32 bytes; keep it private like the connection string. `None` uses a random key per process, so cursors fail across workers and after restart |
 | `LOG_LEVEL` | `INFO` | Safe request/query events; validated Python logger level |
 
