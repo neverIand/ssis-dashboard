@@ -4,7 +4,7 @@ export const wireTime = '2026-10-17T16:00:00.1234567Z';
 export function metadata() {
   return {
     app_version: '0.6.8', api_version: 'v1', display_timezone: 'Europe/London',
-    capabilities: { events: false, values: false, override_values: false },
+    capabilities: { events: false, values: false, override_values: false, change_stream: false },
     limits: {
       default_limit: 50, max_limit: 200, default_range_hours: 360, max_range_hours: 744,
       max_timeline_buckets: 1000, cursor_ttl_seconds: 1800, max_cursor_characters: 8192,

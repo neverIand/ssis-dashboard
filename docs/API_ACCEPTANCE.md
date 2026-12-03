@@ -163,6 +163,32 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3d client stream: 3 December 2026
+
+`web/src/change-stream.js` (the simplified client) in the in-app browser (Chromium 156), against the `runserver.py` request handler at `57fbaa0` on Windows loopback. The detector read the fake catalog: 1 s polls (so the 15 s freshness floor), 300 s lifetime, 15 s heartbeat, four streams.
+- Probe pages load the module with `environment: window`, log with one clock and drive each other's visibility.
+- The pane does not hide a background tab, so hides set `visibilityState` and dispatch `visibilitychange` in the page; locks, channel and streams stay the browser's own.
+- Timers in the pane's background tabs sometimes fired up to 1 s late; the driver's own tab fired on time.
+- "Source" is when the next leader created its `EventSource`, "frame" its first frame. Server stream counts were sampled about 300 ms after each handover.
+
+| Budget | Result |
+| --- | --- |
+| 8, handshake 10 s | A stream the server never answered fell back to polling 10.011 s after its source opened when the leader was the driver's own tab, and 10.59–11.00 s in background tabs (the delay above). Followers showed polling 10.002–10.99 s after the source. HEAD answered 200 each time, and the probe 30.0–31.0 s later opened with `resync` |
+| 15, probe backoff | Over six tabs the server saw one GET per probe and one HEAD per failure. Probes came 31.0 s and 61.0 s after their failures; the extra second is the background-tab delay. HEAD 200 kept the backoff, and HEAD 403 stopped probing in every tab, with no request in the next 33 s. After `stale` the leader polled at once with no HEAD and probed 31.0 s later. A page loaded after the stop probed once when it led |
+| 16, leader handover | With six tabs, the next source opened 1–3 ms after each of 12 hides 1.3 s apart, with its frame within 10 ms and one server stream. After each of 10 hides 0.6 s apart it opened within 9 ms, with its frame within 52 ms and two server streams (one being reclaimed). Reloading the leader handed over 2 ms after its `pagehide` (frame 8 ms), and closing it with no `pagehide` 34 ms after the close began (frame 36 ms). Five leaders hid within 55 ms; the last one's `resync` came 36 ms after its source opened. There was no refusal or fallback, and no server stream within 2.5 s of every tab being hidden |
+
+The first revisions found three problems: leaving a page makes its source fire `error` with `readyState` CLOSED just before `pagehide`; closed streams kept their server slots until the next heartbeat write (fixed in `57fbaa0`, superseding the 15.04 s release in budget 9 of the P5.3c receipt below); and a HEAD stop survived reloads.
+
+Five review rounds on a revision that kept the fallback in an IndexedDB record ended without acceptance. The user then chose this simpler client with a stated limit: a handover can cost one extra probe, or one more HEAD. NOT RUN covers:
+- real hidden-tab handovers in a visible window, and handovers across two windows;
+- the browser's six-connection limit as the cause of a blocked handshake;
+- budget 15's 120–300 s steps in a browser (Node tests cover them);
+- BFCache restores;
+- other browsers;
+- the module in the real pages (P5.3e) and budgets 17–18 (P5.3f).
+
+Evidence is in `.local/reports/frontend/20261203-p53d-client-stream/`.
+
 ### P5.3c detector SQL cost: 3 December 2026
 
 Budgets 3 and 4 at `0044fa6`. The detector SQL is unchanged since P5.1b except one comment line, so that round's script was rerun unchanged against the local SSISDB. It used connection-local sources of 2,000, 20,000 and 100,000 executions, with 30 warm samples per case, and reproduced P5.1b's logical reads case for case. A follow-up on the same fixture kept every sample and added the heaviest poll the detector's state allows: 512 tracked IDs while a full 201-ID window of new executions arrives. Pages count `#ops` and `#det` only, and the time targets are compared with every sample.

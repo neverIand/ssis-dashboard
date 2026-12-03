@@ -10,7 +10,7 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 | Native overview and execution workflows | P4.1a–P4.7c complete locally, with the later UX review batches. This does not approve legacy retirement or a homepage switch. |
 | Reviews | Backend, frontend and UX reviews are accepted ([accepted reviews](#accepted-reviews)). Most findings of the two full-project reviews of `72e673a` are fixed and committed; the open ones are in [their disposition table](#full-project-reviews). |
 | Legacy replacement | G01 independent exact/LIKE history, G02 operational labels and G05 prefix-safe legacy links are complete locally; the task 3 scoped integration review is accepted. [Scope and limits](FRONTEND_PARITY.md#task-3-scoped-integration-review-27-october-2026). |
-| Live updates | The P5.1 local change detector was committed on 7 November with a native integration run. The [P5.2 decision record](MODERNIZATION_PLAN.md#production-live-updates) was revised on 20 November. The user-approved, default-off loopback stream prototype was measured on the development server on 22 November (Next action 32). The user decided tab sharing, anonymous frames and the stream budgets on 2 December. Native client integration is planned as Next action 46 (P5.3); its browser and reader probes (P5.3a) were measured on 2 December. Production hosting remains pending. |
+| Live updates | The P5.1 local change detector was committed on 7 November with a native integration run. The [P5.2 decision record](MODERNIZATION_PLAN.md#production-live-updates) was revised on 20 November. The user-approved, default-off loopback stream prototype was measured on the development server on 22 November (Next action 32). The user decided tab sharing, anonymous frames and the stream budgets on 2 December. Native client integration is planned as Next action 46 (P5.3); its browser and reader probes (P5.3a) were measured on 2 December, and the contract, server and client stream module (P5.3b–d) followed on 3 December. Production hosting remains pending. |
 | Environment and hosting | Unavailable-environment acceptance stays parked under the 18 October instruction; hosting and production streams stay deferred under the 15 October instruction. Local checks do not close these gates. |
 
 **Verification at `42ace55` (committed 1 December, native run 2 December 2026):** the production build passes; 679 Node tests pass; Python discovery runs 582 tests, including the 32 opt-in native SQL tests, all passing against the local SSISDB (`.local/reports/tests/20261202-native-42ace55/python-native.txt`). Packaged gzip-9 initial loads are 37,220 (Overview), 40,988 (execution detail) and 33,081 (History) of 65,536 bytes; all files 61,704 and authored JS+CSS 316,236 bytes are reported only ([roadmap budgets](roadmap.md#acceptance-budgets)). This is local evidence, not reader, latency or production acceptance.
@@ -99,6 +99,37 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - on loopback: a reader that closes (no terminal chunk, no close wait), a reader that half-closes and keeps its stream, and six handovers within the cap of four.
     - Validation: Python 605, including the 32 native tests against the local SSISDB, all passing; docs check.
     - Codex gpt-6.2-sol at max effort reviewed it with the client in P5.3d rounds 1–5 (`.local/reports/reviews/20261203-p53d-sol/`). Round 1 asked for the non-blocking peek, the half-close handling, no terminal chunk after a reset and the slot wait. Rounds 2–5 found nothing further in the server part. The user approved committing it apart from the client, whose review continues.
+
+  - **P5.3d, 3 December: client stream module.**
+    - `web/src/change-stream.js` keeps one stream per sharing group (browser, origin, application base). The [plan](MODERNIZATION_PLAN.md#production-live-updates) records the design under tab sharing:
+      - the visible tab that holds the group's `Web Lock` leads and alone opens the `EventSource`, runs the 10 s handshake timeout, probes on the 30–300 s backoff and sends `HEAD`;
+      - it relays its state and each refresh frame over a `BroadcastChannel`;
+      - each term as leader holds a second lock named for that term, and the other tabs follow a message only if that lock is still held when their check answers, unless they took the group lock or their visibility changed meanwhile;
+      - a source that cannot be created counts as a closed connection, and a takeover that fails anyway releases both locks and retries after 30 s;
+      - hidden tabs withdraw from the lock, so no stream runs while every tab is hidden, and a tab that joins a live group or returns to it gets its own `resync`;
+      - each frame carries a token (connection, errors, join), and a tab leaves polling only after confirming a successful refresh begun with it;
+      - a new leader keeps the backoff and a stop it heard, and a page loaded after a stop probes once;
+      - without a secure context each tab polls.
+
+      Pages do not use it yet (P5.3e). The `/meta` check now requires `capabilities.change_stream`.
+    - Stated limit, decided by the user: the fallback passes to the next leader only as far as it heard it. A leader that ends before relaying its state can cost one extra probe, and a stop it had not relayed one more `HEAD`. An earlier revision made this exact with an IndexedDB record; five Codex rounds kept finding races in it.
+    - Findings from the in-app browser probe that shaped the design:
+      - leaving a page fires `error` on its source just before `pagehide`, so a closed source fails only after 1 s;
+      - closed streams kept their server slots, fixed by the server part;
+      - a `HEAD` stop survived reloads.
+    - Measured in Chromium 156 with six tabs ([receipt](API_ACCEPTANCE.md#p53d-client-stream-3-december-2026)):
+      - budget 8: polling 10.011 s after an unanswered stream request in the driver's own tab; background tabs of the pane fired up to 1 s late;
+      - budget 15: one probe per group at 30 and 60 s, and a 403 stop that held;
+      - budget 16: the next stream within 3 ms of a hide, one server stream (two while one is reclaimed), none while every tab was hidden, and a burst of five handovers with no refusal.
+    - Tests: `web/tests/change-stream.test.js`, 53 tests with in-memory Web Locks (including `query()` and held checks or grants), channel, `EventSource`, fetch and page clock. They cover budgets 8, 15 and 16, handover, leader-lock checks against late messages, page callback errors, failed takeovers, fallback, coverage and the stated limit. Removing any of 48 behaviours fails the run.
+    - Validation: Node 734; Python 605, including the 32 native tests against the local SSISDB (at `57fbaa0`); build; docs check. Evidence: `.local/reports/frontend/20261203-p53d-client-stream/`.
+    - Codex gpt-6.2-sol at max effort (`.local/reports/reviews/20261203-p53d-sol/`):
+      - rounds 1–5 reviewed the IndexedDB revisions, and round 5 still requested changes;
+      - the user then approved committing the server part (`57fbaa0`), the simpler client with the stated limit, and up to 3 more rounds;
+      - simplified round 1 requested changes: a lock check answering after the tab's own role changed, a page callback error, the same tab leading again (P2); a tab hidden while its term lock was granted, a first frame after the deadline, the connecting label's timer (P3). Each is fixed and tested;
+      - simplified round 2 requested changes: the group lock holder still followed and was covered by the last leader until its term lock arrived, and an `EventSource` that cannot be created stalled recovery (P2); a refused term lock kept the group lock, and a callback that disposed the stream let the old term go on (P3). Each is fixed and tested;
+      - simplified round 3 confirmed those fixes and requested changes once more. P3: a page loaded after a stop loses its one probe if it takes the group lock but does not lead, because the state it shows while claiming counts as having seen the group unstopped. P4: a tab shown again shows connecting rather than the state it inherited while it waits for its term lock. The user asked for both to be fixed and one more round: the stop record now changes only on a state a leader relayed or made, and a claiming tab shows the fallback it inherits. Both are tested;
+      - simplified round 4 accepted it, so the client is committed. Its one P4 stays open: after a 403 stop, a tab whose term lock is refused and that later leads relays reason `closed` instead of `forbidden` (still stopped, with no extra request).
 
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 

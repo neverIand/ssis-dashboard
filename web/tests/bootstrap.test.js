@@ -29,6 +29,8 @@ test('invalid metadata is a correlated failure instead of invented settings', ()
     (data) => { delete data.limits.max_cursor_characters; },
     (data) => { data.limits.max_cursor_characters = 0; },
     (data) => { data.capabilities.events = 'false'; },
+    (data) => { delete data.capabilities.change_stream; },
+    (data) => { data.capabilities.change_stream = 1; },
     (data) => { data.event_kinds = ['all', 'all']; },
     (data) => { data.event_kinds = ['all', 'unadvertised']; },
     (data) => { data.limits.max_search_characters = 513; },

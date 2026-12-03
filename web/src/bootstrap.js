@@ -9,7 +9,7 @@ export function readMetadata(data, requestId = null) {
     if (!Number.isSafeInteger(limits[name]) || limits[name] < 1) invalid();
   }
   if (limits.default_limit > limits.max_limit || limits.default_range_hours > limits.max_range_hours) invalid();
-  for (const name of ['events', 'values', 'override_values']) {
+  for (const name of ['events', 'values', 'override_values', 'change_stream']) {
     if (typeof data.capabilities[name] !== 'boolean') invalid();
   }
   if (data.capabilities.override_values && !data.capabilities.values) invalid();
