@@ -163,6 +163,16 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3c detector SQL cost: 3 December 2026
+
+Budgets 3 and 4 at `0044fa6`. The detector SQL is unchanged since P5.1b except one comment line, so that round's script was rerun unchanged against the local SSISDB. It used connection-local sources of 2,000, 20,000 and 100,000 executions, with 30 warm samples per case, and reproduced P5.1b's logical reads case for case. A follow-up on the same fixture kept every sample and added the heaviest poll the detector's state allows: 512 tracked IDs while a full 201-ID window of new executions arrives. Pages count `#ops` and `#det` only, and the time targets are compared with every sample.
+- **Polls (budget 3):** an idle poll read no execution rows at any size. Every measured poll stayed under 100 ms; the slowest sample was 59 ms, and the medians were 4–22 ms. P5.1b's cases read at most 1,456 pages. The combined poll read 1,387 pages at 2,000 and 20,000 executions, but 2,059 at 100,000, 59 over the approved 2,000.
+- **Seeds (budget 4):** at 100,000 a seed read 992 pages, slowest 88 ms. A seed carrying 256 unresolved gaps read 1,504 pages, 4 over the approved 1,500. Its slowest sample was 211 ms in the first run, which kept only the minimum, median and maximum, and 69 ms in the follow-up, where all 30 samples stayed under 200 ms. The budget draft had listed the same 1,504 pages as its basis.
+- **Decision:** whether to raise the two page caps or to keep them and count these worst cases as over is the user's decision.
+- **Soak:** the real detector ran 30 minutes against the local SSISDB (19 executions, no activity) with 5 s polls. It made one seed at start and none after, which is 2 per hour counting the start. That seed took 80 ms, and 359 polls ran with no error (median 10.7 ms, p95 20.8 ms, slowest 88.5 ms). These times cover the whole database call, including the connection, driver and cleanup. The detector was healthy from 6 s on.
+
+NOT RUN covers a busy catalog or 100,000 real executions, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence is in `.local/reports/backend/20261203-p53c3-detector-sql/`.
+
 ### P5.3c stream budgets: 3 December 2026
 
 At `7161098` on the `runserver.py` entry (`app.run` with `StreamingRequestHandler`) over Windows loopback, with the fake detector catalog and default settings: 5 s polls, 15 s heartbeat, 300 s lifetime, four streams and a 1,000-event log. The reader cases used a 60 s lifetime. Each case ran once, and these are the server-side parts of the budgets.

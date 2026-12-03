@@ -76,7 +76,13 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - slot, thread and connection entries back 0.03–0.28 s after a stream's end, or 5.08–5.17 s with the close wait, including a stream that completed with unsent bytes.
 
       The parts owned by the client and the pages stay with P5.3d–f; the proxy's idle timeout (budget 6) stays NOT RUN under the hosting hold. Codex gpt-6.2-sol at max effort accepted in round 3 (`.local/reports/reviews/20261203-p53c2-sol/`). Round 1 asked for the case of a terminal chunk written with unsent bytes, for reclaim timed from all resources at once, and for the budgets' scope. Round 2 asked to leave the proxy check under the hosting hold. `config.py`'s comment now gives the 1–29 s heartbeat. Evidence: `.local/reports/backend/20261203-p53c2-stream-budgets/`.
-    - **c3, detector SQL cost (next):** budgets 3 and 4 against the local SSISDB with 2,000, 20,000 and 100,000 temporary executions, with native tests.
+    - **c3, detector SQL cost:** the detector SQL is unchanged since P5.1b, and its measurement rerun at `0044fa6` against the local SSISDB reproduced that round's logical reads ([receipt](API_ACCEPTANCE.md#p53c-detector-sql-cost-3-december-2026)).
+      - Every poll sample stayed under 100 ms, and an idle poll reads no execution rows. Budget 3's pages hold except at the heaviest poll the state allows (512 tracked IDs plus a full window of new executions), which reads 2,059 pages at 100,000 executions (1,387 at 20,000).
+      - A plain seed at 100,000 is within budget 4 (992 pages). A seed carrying 256 gaps reads 1,504 pages; its slowest sample was 211 ms in one run and 69 ms in a follow-up that kept all 30 samples.
+      - A 30-minute soak made one seed at start and 359 polls with no error.
+      - Open for the user: raise the page caps of budgets 3 (2,000) and 4 (1,500), or keep them and count those worst cases as over. The draft had set budget 4's cap below the 1,504 pages it listed for the carried-gap seed.
+
+      Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`. Codex gpt-6.2-sol at max effort accepted in round 2 (`.local/reports/reviews/20261203-p53c3-sol/`); round 1 asked for the combined poll and a per-sample reading of the time targets. With c3 recorded, P5.3c is complete apart from those decisions.
 
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
