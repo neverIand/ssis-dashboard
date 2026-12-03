@@ -1042,6 +1042,36 @@ test('a refused term lock lets the group lock go; the tab polls and asks again a
   assert.equal(candidate.state.leader, true);
 });
 
+test('a refused takeover keeps the reason of the fallback it inherited, a stop included', async t => {
+  const b = browser(t);
+  const a = b.tab();
+  const candidate = b.tab();
+  await flush();
+  b.last().resync();
+  await flush();
+  b.refuse();
+  b.heads[0].respond(403);
+  await flush();
+  const { locks } = candidate.environment.navigator;
+  const request = locks.request.bind(locks);
+  let refusals = 1;
+  locks.request = (lock, ...rest) => (lock.startsWith(mark(candidate.id)) && refusals-- > 0
+    ? Promise.reject(new DOMException('Refused.', 'SecurityError')) : request(lock, ...rest));
+  a.hide();
+  await flush();
+  assert.equal(b.errors.length, 1);
+  const shown = one => [one.state.phase, one.state.reason, one.state.stopped];
+  assert.deepEqual(shown(candidate), ['polling', 'forbidden', true]);
+  await b.tick(PROBE_BACKOFF_MS[0]);
+  assert.equal(candidate.state.leader, true);
+  const follower = b.tab();
+  await flush();
+  assert.deepEqual(shown(candidate), ['polling', 'forbidden', true]);
+  assert.deepEqual(shown(follower), ['polling', 'forbidden', true], 'the relayed stop keeps its reason');
+  assert.equal(b.sources.length, 1);
+  assert.equal(b.heads.length, 1);
+});
+
 test('a takeover that throws anyway releases both locks; the tab polls and asks again later', async t => {
   const b = browser(t);
   const a = b.tab();

@@ -367,13 +367,14 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     term.release();
   }
 
-  // A takeover that failed: both locks are released, the tab shows polling, and it asks for the lock again after the
-  // first backoff step.
+  // A takeover that failed: both locks are released, the tab shows polling (with the reason of a fallback it inherited,
+  // a stop's included), and it asks for the lock again after the first backoff step.
   function retryLater(error) {
     environment.reportError?.(error);
     if (disposed || !visible) return;
     heard = true;
-    group = { ...group, phase: 'polling', reason: 'closed', epoch: null, probing: false };
+    group = { ...group, phase: 'polling', reason: group.phase === 'polling' ? group.reason : 'closed', epoch: null,
+      probing: false };
     apply(null);
     if (disposed || !visible) return;
     retry = setTimeout(() => {
