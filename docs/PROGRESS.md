@@ -84,6 +84,22 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
       Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`. Codex gpt-6.2-sol at max effort accepted in round 2 (`.local/reports/reviews/20261203-p53c3-sol/`); round 1 asked for the combined poll and a per-sample reading of the time targets. With c3 recorded, P5.3c is complete apart from those decisions.
 
+  - **P5.3d, 3 December: server part, committed apart from the client.**
+    - `dashboard/stream.py` ([plan](MODERNIZATION_PLAN.md#production-live-updates) item 3 and the server cap; [the API contract](API_CONTRACT.md#change-stream)):
+      - a waiting stream waits at most 1 s at a time and peeks its socket between waits, without blocking or consuming;
+      - a reset ends it with no further write, terminal chunk included, so the handler resets at once with no close wait;
+      - an end of file gets one heartbeat and a re-check 0.1 s later: a closed reader answers with a reset, and a half-closed one reads on (a later close is found at the next heartbeat);
+      - on the development server a GET over the cap waits up to 2 s for a slot, holding its thread.
+
+      The P5.3d browser probe found the gap: a closed stream kept its slot until the next heartbeat write (up to 15 s), so a fifth leader handover within 15 s got 503 from the cap of 4. With the check, a burst of five handovers within 32 ms waited 358 ms for a slot and none was refused.
+    - Tests (`tests/test_stream.py`, 43):
+      - sliced waits and the end-of-file heartbeat in the frame table;
+      - the port's non-blocking peek, which restores the writer's timeout;
+      - the slot wait;
+      - on loopback: a reader that closes (no terminal chunk, no close wait), a reader that half-closes and keeps its stream, and six handovers within the cap of four.
+    - Validation: Python 605, including the 32 native tests against the local SSISDB, all passing; docs check.
+    - Codex gpt-6.2-sol at max effort reviewed it with the client in P5.3d rounds 1–5 (`.local/reports/reviews/20261203-p53d-sol/`). Round 1 asked for the non-blocking peek, the half-close handling, no terminal chunk after a reset and the slot wait. Rounds 2–5 found nothing further in the server part. The user approved committing it apart from the client, whose review continues.
+
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
 - [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):

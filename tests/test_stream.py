@@ -141,6 +141,61 @@ class FrameTableTests(unittest.TestCase):
             out = run(script, cur(4), lifetime=10, heartbeat=10)
         self.assertEqual(out[1:], [('lifetime', RETRY)])
 
+    def test_a_reader_that_has_gone_ends_a_waiting_stream_without_writing_and_waits_are_sliced(self):
+        # P5.3d: a leader handover closes a stream; its slot must not wait for the next heartbeat write.
+        clock = Clock()
+        states = iter(['open', 'open', 'gone'])
+        script = Script(clock, [result(n=4)] + [result(n=4)] * 5, advance=[0, 1, 1, 1, 1, 1])
+        out = list(frames(script, cur(4), deadline=clock.now + 100, heartbeat=10, names_ids=False, clock=clock,
+                          reader_state=lambda: next(states)))
+        self.assertEqual(parse(out[0][1])['data'], '{"ids":[]}', 'the opening frame is never held back')
+        self.assertEqual(out[1:], [('reader_closed', None)])
+        self.assertEqual([timeout for _, timeout in script.calls], [0.0, 1, 1], 'waits of at most a second')
+        # Without the check (any host but the development server) a wait lasts until the heartbeat.
+        script = Script(Clock(), [result(n=4), result(n=4)], advance=[0, 10])
+        run(script, cur(4), lifetime=15, heartbeat=10)
+        self.assertEqual(script.calls[1][1], 10)
+
+    def test_an_end_of_file_is_answered_once_with_a_heartbeat_then_checked_again_soon(self):
+        clock = Clock()
+        states = iter(['eof', 'eof', 'gone'])        # a reader that closed: the heartbeat brought its reset
+        script = Script(clock, [result(n=4)] + [result(n=4)] * 5, advance=[0, 0.1, 0.1])
+        out = list(frames(script, cur(4), deadline=clock.now + 100, heartbeat=10, names_ids=False, clock=clock,
+                          reader_state=lambda: next(states)))
+        self.assertEqual(out[1:], [(None, HEARTBEAT), ('reader_closed', None)])
+        self.assertEqual([timeout for _, timeout in script.calls], [0.0, stream.READER_PROBE_SECONDS])
+        # A reader that only half-closed reads on: one heartbeat, then the stream goes on as before.
+        clock = Clock()
+        script = Script(clock, [result(n=4)] + [result(n=4)] * 30, advance=[0] + [1] * 30)
+        out = list(frames(script, cur(4), deadline=clock.now + 25, heartbeat=10, names_ids=False, clock=clock,
+                          reader_state=lambda: 'eof'))
+        self.assertEqual([data for _, data in out[1:]], [HEARTBEAT, HEARTBEAT, HEARTBEAT, RETRY])
+        self.assertEqual(out[-1][0], 'lifetime')
+
+    def test_the_port_tells_a_quiet_reader_from_one_at_its_end_or_gone_without_consuming_or_waiting(self):
+        import socket
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        server.settimeout(3.0)
+        port = stream._Port(server)
+        began = time.monotonic()
+        self.assertEqual(port.reader_state(), 'open')
+        self.assertLess(time.monotonic() - began, 0.5, 'a quiet reader is not waited for')
+        client.sendall(b'x')
+        self.assertEqual(port.reader_state(), 'open', 'data waiting is not an end of file')
+        self.assertEqual(server.recv(1), b'x', 'and nothing was consumed')
+        client.shutdown(socket.SHUT_WR)
+        self.assertEqual(port.reader_state(), 'eof')
+        self.assertEqual(server.gettimeout(), 3.0, "the writer's timeout is restored")
+        client.close()
+        server.sendall(b':\n\n')                    # the heartbeat a closed reader answers with a reset
+        end = time.monotonic() + 5
+        while port.reader_state() != 'gone' and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(port.reader_state(), 'gone')
+        server.close()
+        self.assertEqual(port.reader_state(), 'gone', 'a closed socket counts as gone')
+
     def test_a_stream_ends_stale_when_the_detector_run_it_opened_under_has_ended(self):
         restarted = {'healthy': True, 'run': 2}
         script = Script(Clock(), [result(n=4), result(n=4, health=restarted)], advance=10)
@@ -342,6 +397,19 @@ class EndpointTests(unittest.TestCase):
         list(frames(script, cur(4), deadline=1.0, heartbeat=10, names_ids=False, clock=clock))
         self.assertEqual(script.calls[1], (cur(4), 1.0))
 
+    def test_a_slot_can_wait_for_a_release(self):
+        import threading
+        slots = Slots(1)
+        held = slots.acquire()
+        began = time.monotonic()
+        self.assertIsNone(slots.acquire(0.2), 'a full cap answers after the wait')
+        self.assertGreaterEqual(time.monotonic() - began, 0.2)
+        threading.Timer(0.2, held.release).start()
+        began = time.monotonic()
+        self.assertIsNotNone(slots.acquire(5))
+        self.assertLess(time.monotonic() - began, 2, 'the release wakes the waiter')
+        self.assertEqual(slots.open, 1)
+
     def test_the_slot_counter_and_each_slot_release_once(self):
         slots = Slots(2)
         a, b = slots.acquire(), slots.acquire()
@@ -419,6 +487,7 @@ class _Handler:
 
 class _Attached:
     deferred = False
+    reader_gone = False
 
 
 class WritePathTests(unittest.TestCase):
@@ -526,18 +595,27 @@ class _Flood:
                 'health': HEALTHY}
 
 
-class LoopbackWritePathTests(unittest.TestCase):
-    """StreamingRequestHandler on a real loopback server: a 1 s progress deadline, a 0.5 s close wait and 16 KiB
-    socket buffers, so a reader that stops fills them quickly. Teardown is observed through shutdown_request()."""
+class _Quiet:
+    """A detector stand-in that opens with a resync, then has nothing new and waits out each timeout."""
 
-    def serve(self, detector, *, close_wait=0.5, **config):
+    def read_with_health(self, after, timeout):
+        time.sleep(timeout)
+        return {'events': [], 'next': cur(1), 'resync': after is None, 'health': HEALTHY}
+
+
+class LoopbackWritePathTests(unittest.TestCase):
+    """StreamingRequestHandler on a real loopback server: a 1 s progress deadline (unless a test asks for another), a
+    0.5 s close wait and 16 KiB socket buffers, so a reader that stops fills them quickly. Teardown is observed through
+    shutdown_request()."""
+
+    def serve(self, detector, *, close_wait=0.5, progress=1.0, **config):
         import socket
         import threading
 
         from werkzeug.serving import make_server
 
         class Handler(stream.StreamingRequestHandler):
-            progress_seconds = 1.0
+            progress_seconds = progress
             close_wait_seconds = close_wait
             seen = []
             waiting = threading.Event()             # set when a handler enters its close wait
@@ -622,6 +700,7 @@ class LoopbackWritePathTests(unittest.TestCase):
             self.read_to_end(quiet)               # Windows drops the unread bytes with the reset
             quiet.recv(1)                         # elsewhere they may still arrive first
 
+    @mock.patch.object(stream, 'SLOT_WAIT_SECONDS', 0.3)
     def test_the_cap_counts_a_connection_in_its_close_wait(self):
         sick = Script(Clock(), [result(health=SICK)] * 3)
         slots = self.serve(sick, close_wait=2.0, CHANGE_STREAM_MAX_STREAMS=1)
@@ -630,6 +709,62 @@ class LoopbackWritePathTests(unittest.TestCase):
         second = self.reader()
         self.assertIn(b' 503 ', self.read_to_end(second).split(b'\r\n', 1)[0] + b' ')
         self.assertTrue(self.torn_down(2, 5))
+        self.assertEqual(slots.open, 0)
+
+    def opened(self, sock):
+        """Read the response head and the opening frame."""
+        sock.settimeout(5)
+        data = b''
+        while b'\n\n' not in data:
+            data += sock.recv(4096)
+        return data
+
+    def test_a_reader_that_closes_while_the_stream_waits_frees_its_slot_without_a_terminal_chunk(self):
+        slots = self.serve(_Quiet(), progress=30, CHANGE_STREAM_HEARTBEAT_SECONDS=25)
+        app = self.server.app
+        with self.assertLogs(app.logger, 'INFO') as logs:
+            sock = self.reader()
+            self.assertIn(b'event: resync', self.opened(sock))
+            self.assertEqual(slots.open, 1)
+            closed = time.monotonic()
+            sock.close()                          # as EventSource.close() does on a leader handover
+            self.assertTrue(self.torn_down(1, 10), 'the stream was never torn down')
+        self.assertLess(self.done[0] - closed, stream.READER_CHECK_SECONDS + 1, 'not held until the 25 s heartbeat')
+        self.assertEqual((slots.open, self.seen), (0, []), 'no terminal chunk, so no close wait')
+        # The end of file is answered with a heartbeat. Either the next check finds the reset ('reader_closed') or a
+        # write of that heartbeat chunk already fails on it and the server drops the response ('closed').
+        [outcome] = [line['outcome'] for line in closed_lines(logs)]
+        self.assertIn(outcome, ('reader_closed', 'closed'))
+
+    def test_a_reader_that_only_half_closes_keeps_its_stream_until_a_write_finds_it_gone(self):
+        import socket
+        slots = self.serve(_Quiet(), progress=30, CHANGE_STREAM_HEARTBEAT_SECONDS=4)
+        sock = self.reader()
+        self.opened(sock)
+        sock.shutdown(socket.SHUT_WR)
+        sock.settimeout(5)
+        data = b''
+        while b':\n\n' not in data:
+            data += sock.recv(4096)               # its end of file is answered with a heartbeat at once
+        time.sleep(stream.READER_CHECK_SECONDS * 2.5)
+        self.assertEqual((slots.open, len(self.done)), (1, 0), 'and the stream goes on')
+        # Its end of file was already answered, so a later close is found by the next heartbeat, as before P5.3d.
+        sock.close()
+        self.assertTrue(self.torn_down(1, 4 + stream.READER_CHECK_SECONDS + 2))
+        self.assertEqual(slots.open, 0)
+
+    def test_streams_opened_as_quickly_as_others_close_never_meet_the_cap(self):
+        # Codex P5.3d round 1: five handovers within milliseconds against a cap of four.
+        slots = self.serve(_Quiet(), progress=30, CHANGE_STREAM_HEARTBEAT_SECONDS=25, CHANGE_STREAM_MAX_STREAMS=4)
+        statuses = []
+        for _ in range(6):
+            sock = self.reader()
+            head = self.opened(sock)
+            statuses.append(head.split(b' ', 2)[1])
+            time.sleep(0.05)                      # the stream is waiting on the detector
+            sock.close()
+        self.assertEqual(statuses, [b'200'] * 6)
+        self.assertTrue(self.torn_down(6, 10))
         self.assertEqual(slots.open, 0)
 
     def test_a_failing_opening_read_reaches_the_client_as_an_ordinary_problem_response(self):
