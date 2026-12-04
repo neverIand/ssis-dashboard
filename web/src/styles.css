@@ -203,8 +203,24 @@ main {
   color: var(--sd-secondary);
 }
 .page-heading > .section-actions > .refresh-status { margin: 0; line-height: 2.2rem; text-align: right; }
-/* A refresh state's dot (P5.3e): green when live, amber while waiting, red when stopped, otherwise grey; the word beside
-   it names the state. */
+/* A refresh state (P5.3e) is a dot and a word: green when live, amber while waiting, red when stopped, otherwise grey.
+   Beside the Refresh button it is a label of the button's height, tinted like a status badge; loading and error text
+   before any data stays plain. */
+.refresh-status[data-tone] { --sd-tone: var(--sd-status-other); --sd-tone-soft: var(--sd-status-other-soft); }
+.refresh-status[data-tone="live"] { --sd-tone: var(--sd-success); --sd-tone-soft: var(--sd-success-soft); }
+.refresh-status[data-tone="waiting"] { --sd-tone: var(--sd-warning); --sd-tone-soft: var(--sd-warning-soft); }
+.refresh-status[data-tone="stopped"] { --sd-tone: var(--sd-error); --sd-tone-soft: var(--sd-error-soft); }
+.page-heading > .section-actions > .refresh-status[data-tone] {
+  justify-self: end;
+  max-width: 100%;
+  height: 2.2rem;
+  padding-inline: 0.6667rem;
+  border: 1px solid var(--sd-border);
+  border-radius: var(--sd-radius-small);
+  line-height: calc(2.2rem - 2px);
+  background: var(--sd-tone-soft);
+  color: var(--sd-tone);
+}
 .refresh-status[data-tone]::before {
   content: "";
   display: inline-block;
@@ -212,11 +228,8 @@ main {
   height: 0.5rem;
   margin-inline-end: 0.4rem;
   border-radius: 50%;
-  background: var(--sd-secondary);
+  background: var(--sd-tone);
 }
-.refresh-status[data-tone="live"]::before { background: var(--sd-success); }
-.refresh-status[data-tone="waiting"]::before { background: var(--sd-warning); }
-.refresh-status[data-tone="stopped"]::before { background: var(--sd-error); }
 [data-execution-scroll][data-loading] { min-height: 48rem; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 2.2rem; min-width: 2.2rem; height: 2.2rem; padding: 0; }
 .icon-button svg, .info-trigger svg { display: block; flex-shrink: 0; }

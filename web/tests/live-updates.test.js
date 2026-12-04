@@ -163,10 +163,27 @@ test('detail: a frame for its execution refreshes it while running, and its stat
 test('the dot takes its tone: green when live, amber while waiting, red when stopped, grey otherwise', async () => {
   const sheet = await loadStylesheet();
   await expectStyle(assert, sheet, '.refresh-status[data-tone]::before', 'border-radius', '50%');
-  await expectStyle(assert, sheet, '.refresh-status[data-tone]::before', 'background', 'var(--sd-secondary)');
+  await expectStyle(assert, sheet, '.refresh-status[data-tone]::before', 'background', 'var(--sd-tone)');
+  await expectStyle(assert, sheet, '.refresh-status[data-tone]', '--sd-tone', 'var(--sd-status-other)');
+  await expectStyle(assert, sheet, '.refresh-status[data-tone]', '--sd-tone-soft', 'var(--sd-status-other-soft)');
   for (const [tone, color] of [['live', 'success'], ['waiting', 'warning'], ['stopped', 'error']]) {
-    await expectStyle(assert, sheet, `.refresh-status[data-tone="${tone}"]::before`, 'background', `var(--sd-${color})`);
+    await expectStyle(assert, sheet, `.refresh-status[data-tone="${tone}"]`, '--sd-tone', `var(--sd-${color})`);
+    await expectStyle(assert, sheet, `.refresh-status[data-tone="${tone}"]`, '--sd-tone-soft', `var(--sd-${color}-soft)`);
   }
+});
+
+test('beside the Refresh button the state is a label of the button height, tinted by its tone', async () => {
+  const sheet = await loadStylesheet();
+  const label = '.page-heading > .section-actions > .refresh-status[data-tone]';
+  for (const [property, value] of [['height', '2.2rem'], ['justify-self', 'end'], ['max-width', '100%'],
+    ['line-height', 'calc(2.2rem - 2px)'], ['background', 'var(--sd-tone-soft)'], ['color', 'var(--sd-tone)'],
+    ['border', '1px solid var(--sd-border)'], ['border-radius', 'var(--sd-radius-small)']]) {
+    await expectStyle(assert, sheet, label, property, value);
+  }
+  await expectStyle(assert, sheet, '.icon-button', 'height', '2.2rem');
+  // An ended execution has no Pause button: the label keeps the first column, Refresh the second.
+  await expectStyle(assert, sheet, '.page-heading > .section-actions:has(> [data-detail-poll-toggle][hidden])',
+    'grid-template-columns', 'minmax(0, 1fr) 2.2rem');
 });
 
 // The detail screen from an enabled /meta: one stream, a frame for a running execution, and disposal.

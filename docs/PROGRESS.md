@@ -216,6 +216,12 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
       Evidence: `.local/reports/frontend/20261204-p53f3-native/`. Codex review (`.local/reports/reviews/20261204-p53f3-sol/`): round 1 confirmed the poll bound for this run and asked for its evidence, the slow-poll timing, the detail page's section read and setup wording; round 2 asked for the bound's start and timing endpoints in the summary; round 3 accepted f3 (its two P4 wording points applied).
 
+  - **Status label, 4 December (user request).** The status beside the Refresh button is now a label: the button's height (2.2rem) and small radius, a thin border, and its tone's soft background with tone-coloured text, as status badges have it.
+    - The dot takes the same tone (`--sd-tone`): Live green, Connecting, Reconnecting and Retrying amber, Stopped red, the rest grey. Loading and error text before any data stays plain.
+    - In-app browser on all three pages (light and dark): the label matches the buttons' height and top, sits 6 px from them, and its text contrast is 5.15–6.77:1.
+    - Node 802 (the dot test now checks the tone variables, and a new test checks the label, its `max-width`, the line height inside its border and the grid without a Pause button); build; asset tests. Initial loads 41,218 / 45,094 / 37,057 B (+62–63 B).
+    - Codex gpt-6.2-sol accepted it (`.local/reports/reviews/20261204-p53f-checks-label-sol/`); its P4 test points are added.
+
   Once P5.3f passes, Phase 5 is complete on the development server. Every part is measured; budget 18 is not met for two reads (f2) and awaits the user's decision. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
 - [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):
