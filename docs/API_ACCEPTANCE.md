@@ -207,6 +207,16 @@ A study at `dfc8fec` for the office execution page ([Progress](PROGRESS.md#next-
 
 Codex gpt-6.2-sol accepted the plan with changes in round 2: measure the office first with a bounded, allowlisted probe; test plan reuse around the statistics thresholds; change the default page first and confirm its 50-row HTTP p95 in the office before widening to the other four count statements. NOT RUN covers office attribution, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, the cohort-wide warning/error sorts, pattern History and detail counts. Evidence is in `.local/reports/backend/20261204-sql-perf/`; reviews in `.local/reports/reviews/20261204-sql-perf-sol/`.
 
+**Office run of the branch (4 December).** The user ran `tools/stream_latency.py --days 360` from branch `sql-perf-event-counts` at `6488aa5`, which applies the candidate to the five page-bounded count statements ([Progress](PROGRESS.md#next-actions), Next action 47). It was a valid decision run over the same 360-day window as the [second office run](#stream-latency-runs-in-the-office-4-december-2026): 136 executions, 7,200 reads, every execution page 50 rows, History 13 rows, no problems, verdict met.
+
+| Read | p95, 0 / 4 streams, before | p95, 0 / 4 streams, branch | Median, 0 streams, before → branch | Database-call p95, 0 streams, branch |
+| --- | --- | --- | --- | --- |
+| Execution page | 1,363.9 / 1,354.0 ms | 165.8 / 167.0 ms | 1,321.8 → 143.7 ms | 137.0 ms |
+| History | 113.4 / 114.0 ms | 84.3 / 84.3 ms | 106.3 → 73.4 ms | 60.3 ms |
+| Summary | 36.3 / 36.1 ms | 37.0 / 36.8 ms | 26.1 → 26.5 ms | 9.5 ms |
+
+The stream ratios were 1.007, 0.993 and 1.000. The execution page's slowest read was 422.3 ms (with streams). Screens, other sorts, continuation pages and pattern History were not part of this run. Evidence: `.local/reports/backend/20261204-sql-perf/office-branch-run/`.
+
 ### Stream latency runs in the office: 4 December 2026
 
 The user ran `tools/stream_latency.py` ([protocol](#stream-latency-run)) twice at `b75f4fc` on the office PC, where the dashboard runs on the PC and SQL Server on another machine. The second run is the one recorded here: it used the office venv's Python and full 50-row pages. The first run is summarized after it.
