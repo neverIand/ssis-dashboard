@@ -189,9 +189,49 @@ python -B tools/stream_latency.py --config path/to/dashboard.cfg
   - `report.md` and `report.json` are what to bring back.
 - It reads the catalog only and runs no package. It takes about 20–45 minutes, depending on the reads; close other dashboard pages first.
 
+The office runs of 4 December are [recorded below](#stream-latency-runs-in-the-office-4-december-2026).
+
 ## Recorded results
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
+
+### Stream latency runs in the office: 4 December 2026
+
+The user ran `tools/stream_latency.py` ([protocol](#stream-latency-run)) twice at `b75f4fc` on the office PC, where the dashboard runs on the PC and SQL Server on another machine. The second run is the one recorded here: it used the office venv's Python and full 50-row pages. The first run is summarized after it.
+
+Setup of the second run:
+- Python 3.14.10 on Windows build 26200 with 10 CPUs, and the tool's own development server with the budgets' settings pinned.
+- `--days 360`: the window from 9 December 2025 to 4 December 2026, which the office configuration allows (`API_MAX_RANGE_HOURS` at least 8,640). It held 136 executions, and every timed execution-page read returned 50 rows. History used the most frequent package among them and returned 13 rows.
+- The default decision design: 12 order-balanced quartets of 50 rounds, 7,200 reads. Every read answered 200 and was paired with the server's request and database-call times. Every 4-stream block had its four streams open, each closed after the block's last read.
+- The server closed two streams as `stale` before the startup check's successful handshake, as in the first run. That check retries until a stream opens with `resync`; the detector's poll times are not recorded.
+
+| Read | Rows | Median, 0 / 4 streams | p95, 0 / 4 streams | p95 ratio | Database-call median, 0 / 4 streams | Max, 0 / 4 streams |
+| --- | --- | --- | --- | --- | --- | --- |
+| Execution page | 50 | 1,321.8 / 1,321.3 ms | 1,363.9 / 1,354.0 ms | 0.993 | 1,298.5 / 1,297.4 ms | 2,011.4 / 1,725.6 ms |
+| Summary | — | 26.1 / 25.9 ms | 36.3 / 36.1 ms | 0.994 | 7.0 / 6.9 ms | 59.4 / 60.8 ms |
+| History | 13 | 106.3 / 106.7 ms | 113.4 / 114.0 ms | 1.005 | 82.0 / 82.1 ms | 176.9 / 350.7 ms |
+
+- Every p95 ratio is within 1.10, also in each half of the run (0.987–1.009). The server-side p95 ratios, from unrounded server times, are 0.988–1.007.
+- p99, 0 / 4 streams: 1,411.4 / 1,382.1 ms (execution page), 38.8 / 38.5 ms (summary) and 121.9 / 129.6 ms (History).
+- Two 4-stream reads passed their no-stream maxima, in different blocks. One History read took 350.7 ms, 341.8 ms of it in its database calls. One summary read took 60.8 ms against a maximum of 59.4 ms, only 11.8 ms of it in its database call. The execution page's three slowest reads (1.9–2.0 s, each in its database calls) came without streams. In the first run, seven execution-page and History reads above their no-stream maxima came in one 4-stream block; no such cluster occurred in the second run.
+- The tool's verdict is "not met" through the page target alone: on full 50-row pages the execution page's p95 was 1,363.9 ms without streams and 1,354.0 ms with them. Almost all of its time is in its two database calls, with a median of 1,298.5 ms. That timer runs from opening the connection to cleanup, so it covers connection setup, driver and network work and fetching as well as the server's execution and compilation. Each read's time outside those calls (client, loopback and the application's own work) had a median of 19–25 ms.
+
+First run, earlier that day: Python 3.11.2 and `--days 180` (7 June to 4 December 2026). It was also a valid decision run, with the same stream closes.
+- Its window held 38 executions, so the 50-row page was not exercised. History's package returned 9 rows. The logs name no package, so whether History read the same package in both runs is not known.
+- p95 ratios: 0.971 (execution page), 1.005 (summary) and 0.971 (History), within 0.90–1.02 in each half. The execution page's p95 was 1,121.0 ms without streams and 1,088.7 ms with them (database-call median 1,027 ms for 38 rows). History's p95 was 281.2 and 273.2 ms (database-call median 237 ms for 9 rows).
+- All seven execution-page and History reads above their no-stream maxima came in one 4-stream block (the 15th of 48), each excess in the combined time of its two database calls (2,057–2,167 ms and 403–543 ms). That block's medians were typical.
+
+**Decision (the user, 4 December): budget 18 counts as met.** The user decided after the first run and moved the 1 s page target to the performance pass. At their request, Progress lists what should be improved ([open items](PROGRESS.md#next-actions)). The second run then measured the full page: the streams' effect stayed within 1.10, and the page's p95 is over 1 s without streams too.
+
+NOT RUN covers:
+- browsers, concurrent ordinary clients, and a workload that delivers change frames during the timed reads (none was arranged);
+- production servers and proxies.
+
+Evidence is in `.local/reports/frontend/20261203-p53f2-capacity/`:
+- `budget18-office-20261204-run2/` holds the second run;
+- `budget18-office-20261204/` holds the first.
+
+Each folder holds the user's reports, `run.json`, `server.log` and `breakdown.json`. `breakdown.json` has aggregates per read and stream count: client and database-call medians and p95s, the server median, and the median time outside the database calls. The second run's also has p99s and maxima. All are nearest rank, as the tool computes them. `report.json` has the server p95s.
 
 ### P5.3f budgets 1–2 on the native pages: 4 December 2026
 
@@ -305,6 +345,7 @@ The table gives p95 ratios against the same server with no streams.
   - The two stream conditions differ only on the client, though that could still change when requests reach the database.
   - SQL timing noise is one possible explanation, and the cause is undetermined.
 - The decision run's excess was not reproduced with the streams opened from a separate process, though History's workload had grown in between. On the same server, History's p95 was 108.1 ms with separate readers and 140.6 ms with in-process readers (30.1 % apart).
+- The user counted budget 18 as met on 4 December, after the first [office run](#stream-latency-runs-in-the-office-4-december-2026).
 
 NOT RUN covers:
 - real background tabs in a visible window and other browsers;

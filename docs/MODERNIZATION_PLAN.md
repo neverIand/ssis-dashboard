@@ -259,6 +259,8 @@ Decided by the user on 2 December 2026:
 | 17 | Browser connections | One stream per sharing group; every snapshot and refresh gets a connection within its own deadline | 1, 6 and 7 tabs: no data read queues behind streams |
 | 18 | Ordinary API latency with streams open | p95 within 10 % of the same run without streams; the 50-row page target (p95 < 1 s) still applies | Paired runs with 0 and 4 streams |
 
+On 4 December 2026 the user counted budget 18 as met after an office run whose p95 ratios were all within 1.10, and moved the 1 s page target to the performance pass. A second office run that day exercised full 50-row pages: its p95 ratios were 0.993–1.005, and the page's p95 was 1,364 ms without streams too. The 1 s target remains the roadmap's measurement target ([record](API_ACCEPTANCE.md#stream-latency-runs-in-the-office-4-december-2026)).
+
 The hosting permission policy decides the acceptable revocation delay (item 2). Topology, identity and the proxy remain hosting decisions. SSE as the first transport is decided by the roadmap.
 
 The prototype requires only item 3's detector health state from the detector. Measure at least these cases.
