@@ -231,7 +231,7 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
     - a report that names no folder, project, package or configuration.
 
     Validation:
-    - 17 unit tests (`tests/test_stream_latency.py`), including:
+    - 17 unit tests at first (`tests/test_stream_latency.py`), including:
       - the server log's order deciding whether a stream closed after the block's last read;
       - a stream ended by its last chunk while still connected;
       - a trickling answer cut off at the limit;
@@ -258,6 +258,8 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
     - round 7, also asked for by the user: the Ctrl+C handler is a single flag assignment, so it cannot fail or block wherever it lands, even a second press. Only a press that cuts the measurements short marks the run "interrupted"; if they finish first, the reports stand;
     - round 8, also asked for by the user: console output is best effort, and the cleanup and both reports run in a `finally`, so a closed console cannot skip them;
     - round 9 accepted the tool as ready for the office run. Its one P4 is applied: a console stream that fails once becomes None, so a closed stdout no longer turns the exit status into 120 at the final flush.
+
+    - Longer windows, 4 December (user request): the office catalog may have fewer than 50 executions in the last 31 days. `--days` now goes up to the configured `API_MAX_RANGE_HOURS` instead of stopping at 31. A value longer than that range stops the run as invalid instead of quietly shortening the window, and `report.md` shows the window used. 18 unit tests. Local runs: `--days 32` against the default 744-hour range stopped as invalid with that message; a copy of the local configuration with `API_MAX_RANGE_HOURS = 4392` and `--days 60` read 27 execution rows instead of 11, all reads paired, and the reports and server logs name nothing private (`.local/tmp/stream-days-20261204-01/`; the copied configuration was deleted after the runs). Codex accepted in round 1 (`.local/reports/reviews/20261204-stream-days-sol/`); its three P4 wording points are applied.
 
     The office result is still to come.
   - **Status label, 4 December (user request).** The status beside the Refresh button is now a label: the button's height (2.2rem) and small radius, a thin border, and its tone's soft background with tone-coloured text, as status badges have it.

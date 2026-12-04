@@ -4,9 +4,9 @@ against the SSISDB in your configuration. It decides budget 18 (P5.3f; docs/API_
 What it does (about 20-45 minutes; read-only SQL, no package runs):
 1. starts its own development server on a loopback port: runserver.py's application, stream request handler and
    change detector, with detection and the stream on and the budgets' settings (5 s polls, four streams);
-2. picks three ordinary reads: the Overview execution page (limit 50) and its summary over the last DAYS days (within
-   the configured maximum range), and History (limit 50) for the most frequent package, among the window's newest 200
-   executions, whose History has rows;
+2. picks three ordinary reads: the Overview execution page (limit 50) and its summary over a window that ends when
+   the run starts (the last 30 days, or the configured maximum range if shorter; --days sets it, up to that range), and
+   History (limit 50) for the most frequent package, among the window's newest 200 executions, whose History has rows;
 3. runs 12 order-balanced quartets of blocks (no streams, four, four, none) of 50 serial rounds over the three reads;
    a separate reader process holds the four streams, as browser tabs hold them;
 4. pairs every read with the server's own duration and SQL time, and writes report.md and report.json.
@@ -17,7 +17,7 @@ and the execution page's p95 stays under 1 s (the page target). The run stops as
 connection count it cannot account for. Only the default design counts as a decision run.
 
 Usage (repository root, in the dashboard's Python environment; close other dashboard pages first):
-    python -B tools/stream_latency.py --config path/to/dashboard.cfg [--out NEW_DIR] [--port 5580] [--days 30]
+    python -B tools/stream_latency.py --config path/to/dashboard.cfg [--out NEW_DIR] [--port 5580] [--days DAYS]
 The saved files name no folder, project or package and hold no configuration path or connection details; errors
 are shown on the console only.
 """
@@ -46,6 +46,7 @@ STREAMS = 4                         # the stream cap (budget 9), held open in th
 LIMIT = 1.10                        # budget 18: the p95 with streams at most 10 % above the p95 without
 PAGE_TARGET_MS = 1000               # and the execution page's p95 under 1 s, which still applies (the roadmap)
 DESIGN = {'quartets': 12, 'rounds': 50}
+DEFAULT_DAYS = 30                   # the window without --days, shortened to the configured maximum range
 READS = ('executions', 'summary', 'history')
 READ_LIMIT = 120                    # seconds from a read's start; a watchdog cuts it off there
 SETTLE = 15                         # seconds to reach a block's connection count
@@ -451,6 +452,18 @@ def wait_ready(port, server, token, server_output, timeout=120):
     raise Invalid('the test server did not become ready: no healthy change detector within 2 minutes')
 
 
+def window_hours(days, max_hours):
+    """The run's window in hours. Without --days: DEFAULT_DAYS, or the configured maximum range if that is shorter.
+    With it: exactly that many days, which must fit the maximum range, so a run never measures a shorter window than
+    the one asked for."""
+    if days is None:
+        return min(DEFAULT_DAYS * 24, max_hours)
+    if days * 24 > max_hours:
+        raise Invalid(f'--days {days} is longer than the configured maximum range of {max_hours} hours '
+                      f'({max_hours / 24:g} days); raise API_MAX_RANGE_HOURS in the configuration or choose fewer days')
+    return days * 24
+
+
 def choose_reads(port, token, hours):
     """The three reads over a window fixed for the run; History for the most frequent package with History rows."""
     def read(path, what):
@@ -464,8 +477,11 @@ def choose_reads(port, token, hours):
         return json.loads(body)
 
     end = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
-    window = {'from': (end - dt.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ'),
-              'to': end.strftime('%Y-%m-%dT%H:%M:%SZ')}
+    try:
+        start = end - dt.timedelta(hours=hours)
+    except OverflowError:
+        raise Invalid(f'a window of {hours} hours reaches before year 1; choose fewer --days') from None
+    window = {'from': start.strftime('%Y-%m-%dT%H:%M:%SZ'), 'to': end.strftime('%Y-%m-%dT%H:%M:%SZ')}
     rows = read('/api/v1/executions?' + urllib.parse.urlencode({**window, 'limit': 200}), 'execution')['data']
     history = None
     for folder, project, package in candidates(rows):
@@ -483,7 +499,7 @@ def choose_reads(port, token, hours):
     for case, path in paths.items():
         data = read(path, case).get('data')
         shape[case] = {'rows': len(data) if isinstance(data, list) else None}
-    return paths, {'hours': hours, 'executions_sampled': len(rows), 'reads': shape}
+    return paths, {'hours': hours, 'window': window, 'executions_sampled': len(rows), 'reads': shape}
 
 
 def analyse(observations, blocks, records, expected):
@@ -556,7 +572,8 @@ def decide(report, environment):
         return 'page target not exercised', (
             f"**Ratios and timings within budget 18, but not decided**: the timed execution-page reads returned "
             f"{report.get('page_rows')} rows, not 50 every time, so the full 50-row page target was not exercised. "
-            'Run again with a window holding at least 50 executions.')
+            'Run again with a longer --days (raising API_MAX_RANGE_HOURS in the configuration if it needs more '
+            'than that range), so that the window holds at least 50 executions.')
     return 'met', f'**Budget 18 met** (each p95 ratio at most {LIMIT}, and the 50-row execution page p95 under 1 s).'
 
 
@@ -568,9 +585,13 @@ def markdown(report, environment):
              f"Python {environment['python']} · {environment['platform']}", '',
              f"Design: {environment['design']['quartets']} quartets of {environment['design']['rounds']} rounds"
              f"{'' if environment['decision_run'] else ' (not the default design)'}. Server settings pinned: "
-             f"{SERVER_SETTINGS['CHANGE_DETECTION_INTERVAL_SECONDS']} s polls, {STREAMS} streams.", '',
-             '| Read | Rows | Median 0 / 4 streams | p95 0 / 4 streams | p95 ratio | Server p95 0 / 4 | Halves | Within |',
-             '| --- | --- | --- | --- | --- | --- | --- | --- |']
+             f"{SERVER_SETTINGS['CHANGE_DETECTION_INTERVAL_SECONDS']} s polls, {STREAMS} streams.", '']
+    chosen = environment.get('reads') or {}
+    if chosen.get('window'):
+        lines += [f"Window: {chosen['window']['from']} to {chosen['window']['to']} ({chosen['hours'] / 24:g} days), "
+                  f"History's package chosen among its newest {chosen['executions_sampled']} executions.", '']
+    lines += ['| Read | Rows | Median 0 / 4 streams | p95 0 / 4 streams | p95 ratio | Server p95 0 / 4 | Halves | Within |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- |']
     for case, r in report['reads'].items():
         a, b = r['no_streams'], r['four_streams']
         rows = reads.get(case, {}).get('rows')
@@ -611,10 +632,7 @@ def run(args):
         server_output = Lines(server.stdout, keep=40)       # shown on the console if it fails; never saved
         say('starting the test server and waiting for a healthy change detector...')
         meta = wait_ready(args.port, server, token, server_output)
-        hours = min(args.days * 24, meta['limits']['max_range_hours'])
-        if hours < 1:
-            raise Invalid('the configuration allows no read window')
-        paths, reads = choose_reads(args.port, token, hours)
+        paths, reads = choose_reads(args.port, token, window_hours(args.days, meta['limits']['max_range_hours']))
         began = time.monotonic()
         for index, streams in enumerate(order):
             check_interrupt()
@@ -716,6 +734,13 @@ def finish(args, out, log, server, observations, notes, stopped, reads, order):
     say(f'Output: {out}')
 
 
+def day_count(value):
+    days = int(value)
+    if days < 1:
+        raise argparse.ArgumentTypeError('choose at least 1 day')
+    return days
+
+
 def port_number(value):
     port = int(value)
     if not 1024 <= port <= 65535:
@@ -728,8 +753,10 @@ def main(argv=None):
     parser.add_argument('--config', help='the dashboard configuration file (with the SSISDB connection)')
     parser.add_argument('--out', default=None, help='a new output folder (default .local/tmp/stream-latency-<UTC>)')
     parser.add_argument('--port', type=port_number, default=5580, help='a free loopback port for the test server')
-    parser.add_argument('--days', type=int, default=30, choices=range(1, 32), metavar='DAYS',
-                        help='the window of the execution page and summary (1-31 days, within the maximum range)')
+    parser.add_argument('--days', type=day_count, default=None, metavar='DAYS',
+                        help=f'the window of the execution page and summary, ending when the run starts: the last '
+                             f'{DEFAULT_DAYS} days by default, or the configured maximum range if shorter; at most '
+                             'API_MAX_RANGE_HOURS / 24 days (31 by default), so raise that for a longer window')
     parser.add_argument('--quartets', type=int, default=DESIGN['quartets'], help=argparse.SUPPRESS)
     parser.add_argument('--rounds', type=int, default=DESIGN['rounds'], help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest='mode')            # the two helper modes the run starts itself

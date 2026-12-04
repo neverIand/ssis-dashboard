@@ -1,6 +1,7 @@
 """tools/stream_latency.py (budget 18): block order, package choice, netstat parsing, the server log's order, validity
 and the one verdict with the page target, reads over the limit or from another process, a stream ended by its last
-chunk, a late connection count, holding back Ctrl+C, and stopping a child."""
+chunk, a late connection count, holding back Ctrl+C, the window, and stopping a child."""
+import argparse
 import http.server
 import importlib.util
 import io
@@ -226,6 +227,23 @@ class StreamLatencyTest(unittest.TestCase):
         self.assertIn('not decided', tool.markdown(short, environment()))
         self.assertEqual(tool.decide(report, environment(stopped='interrupted')),
                          ('invalid', '**Invalid run**: interrupted'))
+
+    def test_the_window_is_the_days_asked_for_up_to_the_configured_maximum_range(self):
+        self.assertEqual(tool.window_hours(None, 744), 720)             # 30 days by default
+        self.assertEqual(tool.window_hours(None, 24), 24)               # or a shorter configured maximum
+        self.assertEqual(tool.window_hours(31, 744), 744)
+        self.assertEqual(tool.window_hours(180, 4320), 4320)            # past 31 days when the configuration allows
+        with self.assertRaisesRegex(tool.Invalid, r'--days 32 is longer than .* 744 hours \(31 days\)'):
+            tool.window_hours(32, 744)                                  # never quietly shortened
+        self.assertEqual(tool.day_count('365'), 365)
+        for value in ('0', '-1'):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                tool.day_count(value)
+        chosen = {'hours': 4320, 'executions_sampled': 200, 'reads': {case: {'rows': 50} for case in tool.READS},
+                  'window': {'from': '2026-06-07T09:00:00Z', 'to': '2026-12-04T09:00:00Z'}}
+        obs = even([10.0] * 20)
+        text = tool.markdown(tool.analyse(obs, 2, paired(obs), 20), environment(reads=chosen))
+        self.assertIn('Window: 2026-06-07T09:00:00Z to 2026-12-04T09:00:00Z (180 days)', text)
 
     def test_a_stream_ended_by_its_last_chunk_stops_its_reader_even_while_connected(self):
         hold = threading.Event()
