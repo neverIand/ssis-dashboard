@@ -66,14 +66,19 @@ ORDER BY sort_null1 ASC,
 ;
 
 -- Preserve bounded-page join order before expanding public-view permissions.
+-- Look up each page row's messages by key. Without LOOP JOIN a merge join scanned internal.event_messages from its
+-- first row once per page row, so the cost followed the catalog's whole message volume; loops rule out that shape
+-- but not every scan. The plan is now reused instead of recompiled (warm local requests compiled nothing), and the
+-- pre-created table lets the next statement reuse its plan too. See docs/API_ACCEPTANCE.md, event-count SQL study.
+CREATE TABLE #page_counts (execution_id bigint NOT NULL PRIMARY KEY, warning_count bigint, error_count bigint);
+INSERT INTO #page_counts (execution_id, warning_count, error_count)
 SELECT p.execution_id,
        SUM(CASE WHEN m.event_name = N'OnWarning' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS warning_count,
        SUM(CASE WHEN m.event_name = N'OnError' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS error_count
-INTO #page_counts
 FROM #execution_page AS p
 LEFT JOIN catalog.event_messages AS m ON m.operation_id = p.execution_id AND m.event_name IN (N'OnWarning', N'OnError')
 GROUP BY p.execution_id
-OPTION (RECOMPILE, FORCE ORDER);
+OPTION (FORCE ORDER, LOOP JOIN);
 
 -- One value and a row count per execution, as in the calculated sorts, detail and History: a second system
 -- LOGGING_LEVEL row must not repeat the execution or pick a level by row order.
