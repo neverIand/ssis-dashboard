@@ -195,6 +195,18 @@ The office runs of 4 December are [recorded below](#stream-latency-runs-in-the-o
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### Event-count SQL study: 4 December 2026
+
+A study at `dfc8fec` for the office execution page ([Progress](PROGRESS.md#next-actions), Next action 47); no SQL changed. Earlier large-source runs used temporary tables with about 5 events per execution, so message volume through the real views had not been measured. The probes inserted synthetic executions, messages and per-operation grants into the local SSISDB inside a transaction that was always rolled back, then ran the shipped fence and page SQL as the administrator (actual plans) and as `dashboard_limited` (per-operation grants, IO/TIME only).
+
+- **Cause:** the warning/error count of the bounded page merge-joins each page row's messages with an unseeked clustered scan of `internal.event_messages`, which starts at the table's first row. At 150 executions × 200 messages it ran 51 scans reading 1,644,291 rows (1,367 ms). No index covers `event_name` or `message_type` by operation.
+- **Cost follows the whole message table, not the page.** With the same 51-row page and older off-window messages growing from 32,241 to 332,241, the shipped page's median went from 1,236 to 13,679 ms (administrator) and from 8,455 to 16,940 ms (per-grant reader).
+- **Compilation:** each request also compiles the `RECOMPILE` count statement (110–235 ms) and the final SELECT (46–100 ms, because `SELECT INTO` recreates `#page_counts`).
+- **Candidate:** a pre-created `#page_counts` and `OPTION (FORCE ORDER, LOOP JOIN)` without `RECOMPILE`. On the same fixtures it took 54–105 ms (administrator) and 296–442 ms (per-grant reader) with a constant 31,238 event-table reads, and compiled nothing on repeat. Every compared row and page was equal to the shipped SQL. History's count with the same change went from 1,707 to 142 ms (13 rows, 1,000 messages each) and from 542 to 121 ms (per-grant reader, 11 rows).
+- **Rejected:** hash or merge-free hints (one full scan), `FORCESEEK` on the view (no plan), a per-execution message-ID range (still a merge scan) and `NO_PERFORMANCE_SPOOL` (per-grant reader 291 → 10,036 ms).
+
+Codex gpt-6.2-sol accepted the plan with changes in round 2: measure the office first with a bounded, allowlisted probe; test plan reuse around the statistics thresholds; change the default page first and confirm its 50-row HTTP p95 in the office before widening to the other four count statements. NOT RUN covers office attribution, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, the cohort-wide warning/error sorts, pattern History and detail counts. Evidence is in `.local/reports/backend/20261204-sql-perf/`; reviews in `.local/reports/reviews/20261204-sql-perf-sol/`.
+
 ### Stream latency runs in the office: 4 December 2026
 
 The user ran `tools/stream_latency.py` ([protocol](#stream-latency-run)) twice at `b75f4fc` on the office PC, where the dashboard runs on the PC and SQL Server on another machine. The second run is the one recorded here: it used the office venv's Python and full 50-row pages. The first run is summarized after it.
