@@ -163,6 +163,65 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3f capacity and API latency: 3 December 2026
+
+Part f2, at `5f1fbd0`.
+
+**Budget 17: 1, 6 and 7 tabs.** Setup:
+- Overview tabs in the in-app browser (Chromium, HTTP/1.1, six connections per host) formed one sharing group, served by `page_probe.py` as in f1.
+- A driver tab ran these phases:
+  - five changes that each made every tab refresh at once, with the stream open;
+  - three simultaneous reloads of every tab, so the stream opens beside the snapshot reads;
+  - the same reloads with the stream refused (503), as a control;
+  - then the stream opening after the snapshot reads, when the group's probe reopened it 32.1–32.7 s after the last no-stream load and every tab refreshed once for its `resync`.
+- Resource Timing gave each read's wait before it was sent (`requestStart − fetchStart`): the wait for a connection, its setup (0.2–0.7 ms in the long waits) and browser scheduling.
+
+| Tabs | Longest wait, stream open: refreshes / loads | Reads waiting > 50 ms | Stream opening after the reads | Longest wait, no stream |
+| --- | --- | --- | --- | --- |
+| 1 | 4.1 / 4.4 ms | 0 of 28 | 1.6 ms | 2.2 ms |
+| 6 | 533 / 933 ms | 19 of 168 | 284 ms | 49.5 ms |
+| 7 | 457 / 1,222 ms | 43 of 196 | 303 ms | 317 ms |
+
+Findings:
+- No long wait ended at a stream end the server recorded. The phases with the stream (refreshes, loads, and its reopening after the snapshot reads) had 65 reads that waited over 50 ms. Each was sent between 0.9 ms before and 0.6 ms after another read ended, and at least 43 ms from any recorded stream end. During reloads the leader's own stream closes and reopens, so the stream was not open at every moment of those phases. The timing is consistent with waiting for a connection a read released, but Resource Timing cannot name the connection or say when the browser released it. The hidden pane limits how far this carries to a visible window.
+- In those phases the longest wait was 1.22 s and the longest read 2.47 s, well inside Overview's 30 s read deadline. Every read succeeded, including in the positive control, whose longest wait and read were 8.38 s and 8.71 s.
+- The stream holds one of the six connections. With it open, the longest wait in a phase was 0.93 s (6 tabs) and 1.22 s (7 tabs); in the no-stream control it was 50 ms and 317 ms, and 3 reads with 7 tabs also waited over 50 ms.
+- With live updates, each load reads the execution list and summary twice, because the opening or join `resync` arrives during the first read. A load made six `/api/v1/` reads with the stream and four without it, 50 % more requests; the no-stream loads also lacked that `resync` refresh, so the two load rows differ in both ways.
+- One stream served the group at every count. The only 503s were the nine intended in the control.
+- Threads peaked at 15. The detector's polls (131 in 11 minutes, one per 5 s) are counted apart from the 680 page reads and do not change with the tab count.
+- A positive control held the five free connections for 10 s while the tabs refreshed. 15 reads then waited over 50 ms; each run's longest wait was 5.8–8.4 s.
+
+**Budget 18: 0 and 4 streams. Not met for two of three reads.** Setup:
+- `runserver.py` (the development server), with the real detector polling the local SSISDB every 5 s.
+- Serial loopback requests, each on a new connection, to three ordinary reads: the Overview execution page (`limit=50`), its summary and History (`limit=50`). The catalog's pages hold 3 rows, so the 50-row full-page target is not exercised.
+- Alternating blocks with no streams and with four open streams (the cap). Every 4-stream block had all four streams open, and no block started with a stream left over.
+
+Three runs, all valid:
+- 3 pairs of 100 rounds: p95 ratios with four streams against none were 1.29, 2.45 and 1.42.
+- 10 pairs of 60 rounds: 0.97, 1.01 and 0.86 (History's p95 14 % lower with streams).
+- The decision run: its design was fixed before it ran, after review, as 12 order-balanced quartets (0, 4, 4, 0) of 50 rounds, so 1,200 observations per read and condition. The budget counts as met only if every read's p95 ratio is at most 1.10.
+
+| Read (decision run) | Median, 0 / 4 streams | p95, 0 / 4 streams | p95 ratio | Max, 0 / 4 streams |
+| --- | --- | --- | --- | --- |
+| Execution page | 251.9 / 255.7 ms | 352.1 / 372.4 ms | 1.06 | 676 / 752 ms |
+| Summary | 14.1 / 14.1 ms | 34.9 / 45.1 ms | 1.29 | 181 / 198 ms |
+| History | 41.9 / 42.2 ms | 90.8 / 122.1 ms | 1.34 | 324 / 272 ms |
+
+- The execution page meets the budget; the summary and History reads do not.
+- Medians and p75 are close (ratios 1.00–1.03); the conditions diverge between p90 and p97.5. The p95 rose 10.3 ms (summary) and 31.3 ms (History), 6.8 ms and 22.2 ms more than the 10 % allows. With streams, 6.2–7.5 % of reads exceed the no-stream p95, against 5 % without.
+- Sensitivity, after the fact: split in time into two order-balanced halves, the ratios were 0.96, 0.80 and 0.85 in the first half and 1.20, 2.35 and 1.74 in the second. The effect is not stable across the run. The decision stands as defined.
+- Every read stayed under 0.76 s on this 3-row workload; the 50-row page target is not run.
+- Server threads were 7 without streams and 11 with them in the 10-pair and decision runs (7–8 and 11–12 in the 3-pair run).
+- The cause is not established. One candidate is the four stream threads waking every second for the reader check; another is the harness, whose four stream readers ran as threads in the timing process. Two checks could test them without changing product code: readers in a separate process, with each timed request paired to the server's own request and SQL times through its request ID; and a test launcher that changes the check interval only in the test process, in another order-balanced run. P5.3f changes no product code, and how to proceed is the user's decision.
+
+NOT RUN covers:
+- real background tabs in a visible window and other browsers;
+- HTTP/2 or a proxy (which change the connection limit);
+- a full 50-row page, concurrent ordinary clients, and streams that carry frames during the latency runs;
+- production servers.
+
+Evidence is in `.local/reports/frontend/20261203-p53f2-capacity/`.
+
 ### P5.3f recovery and transport: 3 December 2026
 
 Part f1, at `5f1fbd0`, in the in-app browser (Chromium):

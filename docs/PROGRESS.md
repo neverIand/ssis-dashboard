@@ -168,7 +168,7 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
   - **P5.3f, 3 December: measurement and acceptance, in progress.** Three parts, each with its own evidence and review:
     - **f1, recovery and transport on the real pages.** The probe server runs the application, its pages (reading the local SSISDB) and the development server's request handler. Its detector reads the fake catalog at the default 5 s interval. Controls make each case on demand: a cut before or after a frame's blank line, a generation change, log overflow, `removed`, a reseed after a bad poll, a frame during the first load, a failed refresh, `stale` while a probe's refresh runs, and a hidden tab's return. For each case, the server's request and frame log counts refreshes (extra ones included) and the time from a change to a successful page refresh. The transport cases are the time to the opening frame, heartbeat spacing, reconnecting after a normal end, and slot release and reclaim. P5.3a/c/d receipts are reused where they already measured the same thing.
-    - **f2, capacity and budgets 17–18.** 1, 6 and 7 visible tabs of the real pages, with streams opening before and after the snapshot reads. Measured: browser queueing (Resource Timing, with a control that holds the browser's connections), API latency, 503 counts and threads in use, with detector reads counted apart from page refetches. Budget 18 compares paired runs of the 50-row page with 0 and 4 streams on `runserver.py`, with the real detector polling the local SSISDB.
+    - **f2, capacity and budgets 17–18.** 1, 6 and 7 tabs of the real pages (visibility pinned in the hidden Browser pane), with streams opening before and after the snapshot reads. Measured: browser queueing (Resource Timing, with a control that holds the browser's connections), API latency, 503 counts and threads in use, with detector reads counted apart from page refetches. Budget 18 compares paired runs of ordinary reads (the `limit=50` execution page among them) with 0 and 4 streams on `runserver.py`, with the real detector polling the local SSISDB.
     - **f3, budgets 1–2 on the native pages.** The real detector polls the local SSISDB every 5 s. 20+ changes come from package runs in the local test catalog, and their catalog times are compared with frame arrival and the page's refresh. This needs the user's approval before any package run.
 
     The size increase is recorded with f1 (no page code is expected to change).
@@ -190,6 +190,24 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - Overview reads count only with a successful summary read.
 
       Round 2 accepted f1. Its P4 wording points (what was inferred in the hidden-return case, the bad-poll wording, the limits of repetition) are applied.
+    - **f2, measured 3 December** ([receipt](API_ACCEPTANCE.md#p53f-capacity-and-api-latency-3-december-2026)).
+      - Budget 17, with 1, 6 and 7 Overview tabs in one group:
+        - one stream served each count, with no 503 outside the control;
+        - no long wait ended at a stream end the server recorded: each of the 65 reads that waited over 50 ms with the stream (refreshes, loads, its reopening after the reads) was sent within 1 ms of another read ending and at least 43 ms from any recorded stream end, consistent with waiting for a connection a read released;
+        - with the stream open the longest wait in a phase was 0.93 s (6 tabs) and 1.22 s (7 tabs), against 50 ms and 317 ms in the no-stream control (where 3 reads with 7 tabs also waited over 50 ms); the stream holds one of six connections; the longest read took 2.47 s, inside the 30 s deadline;
+        - when the probe reopened the stream after the snapshot reads, each tab's `resync` refresh waited at most 1.6 / 284 / 303 ms (1 / 6 / 7 tabs);
+        - with live updates a load reads the execution list and summary twice, since the opening `resync` arrives during the first read: six reads instead of four, recorded for the user as a cost of the current rule;
+        - detector polls (one per 5 s) are counted apart from page reads.
+      - Budget 18, with `runserver.py` and the real detector, serial reads of the execution page (`limit=50`), its summary and History (`limit=50`). The catalog's pages hold 3 rows, not 50.
+        - 10 alternating pairs (600 reads each): p95 ratios with 4 streams against none were 0.97, 1.01 and 0.86, with medians close and every read under 0.66 s.
+        - A shorter 3-pair run gave 1.29, 2.45 and 1.42. Pooled over both runs the ratios are 1.04, 1.37 and 1.02, so a decision run of fixed size and balanced order followed.
+        - **Decision run: not met for two of three reads.** 12 quartets (0, 4, 4, 0) of 50 rounds, 1,200 reads each. p95 ratios: 1.06 (execution page), 1.29 (summary) and 1.34 (History). Medians and p75 are close; p95 rose 10.3 ms (summary) and 31.3 ms (History), 6.8 and 22.2 ms over the 10 % allowance, and with streams 6.2–7.5 % of reads passed the no-stream p95 against 5 %. Split in time, the first half's ratios were 0.96, 0.80 and 0.85 and the second half's 1.20, 2.35 and 1.74, so the effect is not stable. Every read stayed under 0.76 s on this 3-row workload; the 50-row page target is not run.
+        - The cause is not established. One candidate is the four stream threads waking every second for the reader check; another is the harness, whose four stream readers ran as threads in the timing process. Two checks could test them without changing product code: readers in a separate process, with each timed request paired to the server's own request and SQL times through its request ID; and a test launcher that changes the check interval only in the test process, in another order-balanced run. How to proceed is the user's decision: accept the gap on the development server, restate the budget (for example with an absolute floor), or run those checks.
+
+      Evidence: `.local/reports/frontend/20261203-p53f2-capacity/`. Codex reviews (`.local/reports/reviews/20261203-p53f1-sol/`, rounds 2–6):
+      - f2's round 1 asked for the queue attribution to be stated as consistent rather than proven, for the case where the stream opens after the snapshot reads, and for a decision run;
+      - rounds 2–4 narrowed wording and numbers;
+      - round 5 accepted the record (its two P4 wording points applied). Budget 18 stays not met for two reads, pending the user's decision.
 
   Once P5.3f passes, Phase 5 is complete on the development server. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
