@@ -254,6 +254,28 @@ Three runs, all valid:
 - Server threads were 7 without streams and 11 with them in the 10-pair and decision runs (7–8 and 11–12 in the 3-pair run).
 - The cause is not established. One candidate is the four stream threads waking every second for the reader check; another is the harness, whose four stream readers ran as threads in the timing process. Two checks could test them without changing product code: readers in a separate process, with each timed request paired to the server's own request and SQL times through its request ID; and a test launcher that changes the check interval only in the test process, in another order-balanced run. P5.3f changes no product code, and how to proceed is the user's decision.
 
+**Budget 18 follow-up checks (4 December, at the user's request).** Setup:
+- One interleaved run of five conditions, 600 reads of each kind per condition, with the design and its reading fixed beforehand.
+- Two development servers ran at once from a test launcher. Each used the same application, request handler and detector as `runserver.py`, with file logging added. They differed only in the reader-check interval set in that process: 1 s (the product's value) and 15 s.
+- The conditions: no streams; four streams opened by a separate reader process; and, on the 1 s server only, four streams opened by reader threads inside the timing process, as in the decision run.
+- Every read (9,000, all 200) was paired with its server's request and SQL times.
+- History's workload differs from the decision run's: after f3's package runs it returned 11 rows (7,135 B) instead of 3 (2,076 B). The other two reads used the same window, which ends before those runs, and returned the same response sizes (1,893 B and 579 B).
+
+| Read | 1 s server, separate readers | 1 s server, in-process readers | 15 s server, separate readers |
+| --- | --- | --- | --- |
+| Execution page | 0.94 | 0.98 | 1.00 |
+| Summary | 1.02 | 0.98 | 0.65 |
+| History | 1.01 | 1.31 | 1.01 |
+
+The table gives p95 ratios against the same server with no streams.
+- With separate readers no read's p95 rose by more than 10 % on either server, so the reader-check criterion was not triggered. The summary's server-side ratio on the 1 s server was 1.16, in SQL time, so a small effect inside the server is not excluded.
+- By the fixed rule, check 1 (the harness) is positive: only the in-process readers gave History an excess.
+  - The pairing puts that excess in History's query path: SQL p95 128 ms against 102 ms with no streams and 95 ms with separate readers.
+  - The p95 of each request's end-to-end time minus its query time was 13.5 ms without streams and 13.6 ms with in-process readers.
+  - The two stream conditions differ only on the client, though that could still change when requests reach the database.
+  - SQL timing noise is one possible explanation, and the cause is undetermined.
+- The decision run's excess was not reproduced with the streams opened from a separate process, though History's workload had grown in between. On the same server, History's p95 was 108.1 ms with separate readers and 140.6 ms with in-process readers (30.1 % apart).
+
 NOT RUN covers:
 - real background tabs in a visible window and other browsers;
 - HTTP/2 or a proxy (which change the connection limit);

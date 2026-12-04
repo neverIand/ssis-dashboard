@@ -208,6 +208,13 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
       - f2's round 1 asked for the queue attribution to be stated as consistent rather than proven, for the case where the stream opens after the snapshot reads, and for a decision run;
       - rounds 2–4 narrowed wording and numbers;
       - round 5 accepted the record (its two P4 wording points applied). Budget 18 stays not met for two reads, pending the user's decision.
+    - **Budget 18 follow-up checks, 4 December** (the user chose to run them; [receipt](API_ACCEPTANCE.md#p53f-capacity-and-api-latency-3-december-2026)).
+      - One interleaved run of five conditions, with its design and reading fixed beforehand: two development servers (a test launcher with `runserver.py`'s application, handler and detector) differing only in the reader-check interval (1 s and 15 s), each without streams and with four streams from a separate reader process, plus the decision run's in-process readers on the 1 s server. Every read was paired with its server's request and SQL times.
+      - With separate readers no p95 rose by more than 10 % on either server (ratios 0.94–1.02 and 0.65–1.01), so the reader-check criterion was not triggered. The summary's server-side ratio was 1.16, in SQL time.
+      - The in-process readers gave History 1.31, so check 1 (the harness) is positive by the fixed rule. The pairing puts that excess in the query path. The p95 of each request's time outside SQL was 13.5 ms without streams against 13.6 ms with in-process readers. SQL timing noise is one possible explanation; the cause is undetermined.
+      - The decision run's excess was not reproduced with the streams opened from a separate process, though History had grown from 3 to 11 rows in between (f3's runs). On the same server, History's p95 was 108.1 ms with separate readers and 140.6 ms with in-process readers. Whether budget 18 counts as met on the development server is the user's decision.
+
+      Evidence: `.local/reports/frontend/20261203-p53f2-capacity/budget18-checks/` and the README's follow-up section. Codex gpt-6.2-sol (`.local/reports/reviews/20261204-p53f-checks-label-sol/`): round 1 asked to keep check 1 positive with the cause undetermined; round 2 found the History workload change; round 3 accepted the record (its two P4 wording points applied).
     - **f3, measured 4 December** ([receipt](API_ACCEPTANCE.md#p53f-budgets-12-on-the-native-pages-4-december-2026)). The user approved the package runs.
       - Setup: Probe.dtsx ran 8 times in the local test catalog (executions 136–143, all succeeded) while Overview, History and a detail tab ran on the probe server, whose real detector polled the local SSISDB every 5 s.
       - Budget 1: 53 polls, 5.00–5.42 s apart, none failed. Each poll's database call took a median of 8 ms and at most 420 ms; the four calls over 100 ms fell during or just after a run.
@@ -222,7 +229,7 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
     - Node 802 (the dot test now checks the tone variables, and a new test checks the label, its `max-width`, the line height inside its border and the grid without a Pause button); build; asset tests. Initial loads 41,218 / 45,094 / 37,057 B (+62–63 B).
     - Codex gpt-6.2-sol accepted it (`.local/reports/reviews/20261204-p53f-checks-label-sol/`); its P4 test points are added.
 
-  Once P5.3f passes, Phase 5 is complete on the development server. Every part is measured; budget 18 is not met for two reads (f2) and awaits the user's decision. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
+  Once P5.3f passes, Phase 5 is complete on the development server. Every part is measured. Budget 18 failed its decision run for two reads. The follow-up checks did not reproduce that with the streams opened from a separate process (History's workload had grown). Whether it counts as met is the user's decision. Entering alpha is the user's decision ([roadmap](roadmap.md#delivery-phases)).
 
 - [ ] **45. Phase 5 preparation, 2 December.** The six commits of Next action 44 are pushed to `origin/dev-next` (`322c2ee..d3b3d31`, at the user's request). The user decided three P5.2 questions ([the plan](MODERNIZATION_PLAN.md#production-live-updates)):
 
