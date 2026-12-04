@@ -163,6 +163,46 @@ Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exa
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.
 
+### P5.3f budgets 1–2 on the native pages: 4 December 2026
+
+Part f3, with product code unchanged since `5f1fbd0`, approved by the user.
+
+Setup:
+- Probe.dtsx ran 8 times in the local test catalog (`create_execution`, then `start_execution`). Each run waited 17–27 s after its terminal status before the next. Executions 136–143 all succeeded, in 3.4–5.2 s from `start_time` to `end_time` (including the pending time).
+- Overview, History and a detail tab ran in the in-app browser (Chromium, visibility pinned) on `page_probe.py`, whose real detector polled the local SSISDB at the default 5 s.
+- A tap recorded every batch the detector published, and a journal every SQL poll.
+
+**Budget 1.** 53 polls, 5.004–5.420 s apart (median 5.009), none failed. Each poll's database call (wall time with connection, fetch and cleanup) took a median of 8.3 ms and at most 420 ms. The four calls over 100 ms were one during a run and three that began 1.3–2.2 s after a run ended. Budget 3's SQL time and logical reads, as P5.3c measured them, are not repeated here.
+
+**Budget 2.** The catalog has no stamp for the moment an execution turns running: `start_time` is set while it is still queued. In four runs the next poll still saw status 5 after `start_time`. Each change's latency is therefore bounded from the start of the last poll that had not yet seen it, or from its catalog stamp, whichever is later.
+
+| Change → frame (24 changes, 17 frames) | Median | p95 | Max |
+| --- | --- | --- | --- |
+| Poll bound | 3.58 s | 5.18 s | 5.43 s |
+| From catalog stamps | 3.58 s | 6.83 s | 7.36 s |
+
+- By the poll bound the budget (≤ 6 s at p95) is met. All of the catalog-stamp excess is in running changes timed from `start_time`.
+- The bound rests on this run's evidence:
+  - the tap read each of the 17 batches 0–0.4 ms after its poll returned;
+  - it tightened only four running changes, each after a poll that had read status 5;
+  - the 16 created and ended changes were each published by the first poll after their stamp.
+- Five running states were never seen on their own. In each, the detector's batch recorded the terminal state and its frame (every frame was `changes {"ids":null}`) was followed by a successful read on Overview and History.
+- Taking the latest page arrival for each frame, the p95 is 5.181 s.
+- Frames reached all three pages within 18 ms.
+- Change to completed refresh (poll bound, to the end of the last response it needs at the server): p95 5.67 s for Overview and 5.66 s for History. Each read once per frame (17).
+- The two running executions' detail pages showed Live while they ran. Measured from each frame reaching the detail page to the end of the response at the server, the execution read finished at most about 49 ms later (49.1 ms) and the open section's read at most 474 ms later. They showed Ended within 32 ms of the server writing the ended frame.
+
+NOT RUN covers:
+- a long-running execution, whose new events still come from the 30 s timed refresh;
+- failed or cancelled executions, and other packages;
+- budget 3's SQL measures;
+- reader identities;
+- a busy catalog;
+- the production server;
+- repeated trials.
+
+Evidence is in `.local/reports/frontend/20261204-p53f3-native/`.
+
 ### P5.3f capacity and API latency: 3 December 2026
 
 Part f2, at `5f1fbd0`.
