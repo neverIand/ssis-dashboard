@@ -159,6 +159,36 @@ Each query owns one connection and cursor; serial queries within one request mus
 
 Record revision/source hashes, interpreter/driver/catalog scope, timestamps, exact workload/sample counts, payload distributions and limits in ignored dated evidence. Register task-owned process identities/listener and stop them through their own lifecycle; verify thread/process exit and port release before removing `.active`. Missing native permissions, actual reader identity, representative sustained load, actual hidden/cache/corporate browsers, OBS-02 and hosting remain explicit separate gates. A browser abort alone cannot pass SQL cancellation.
 
+### Stream latency run
+
+`tools/stream_latency.py` measures ordinary API latency with and without open change streams, and decides budget 18. The user left budget 18 open after P5.3f ([receipt](#p53f-capacity-and-api-latency-3-december-2026)) and asked for an office run. In the office the dashboard runs on the user's PC and SQL Server on another machine, and the stream admits only loopback peers, so everything runs on the PC. It is one command from the repository root, in the dashboard's Python environment:
+
+```
+python -B tools/stream_latency.py --config path/to/dashboard.cfg
+```
+
+- **Server.** It starts its own development server on a free loopback port (5580 by default) with `runserver.py`'s application, stream request handler and change detector.
+  - The budgets' settings are pinned whatever the configuration says: 5 s polls, four streams, a 15 s heartbeat, and a 3,600 s lifetime so that no stream ends inside a block. Trusted host is 127.0.0.1.
+  - A per-run header confirms that this process answered, on every read and stream. The run waits until a stream opens with `resync`.
+- **Reads.** All requests go straight to loopback, with no proxy and no redirect followed.
+  - The Overview execution page (`limit=50`) and its summary use a window fixed for the run: the last 30 days (`--days`), or the configured maximum range if that is shorter.
+  - History (`limit=50`) uses the most frequent package among the window's newest 200 executions whose History has rows; all of them are tried in order.
+- **Design, fixed.** 12 order-balanced quartets of blocks (no streams, four, four, none), 50 serial rounds of the three reads each. A separate reader process holds the four streams, as browser tabs would.
+- **Validity.** The run stops as invalid on any of these:
+  - a failed warm-up or timed read, or an answer without the run's header, whatever its status;
+  - a read that a watchdog cuts off 120 s after it began, even one still receiving data;
+  - a stream that does not open with `resync`, or that the server closed before the block ended. The server logs a request before sending its body, so after the block's last timed read has fully arrived, the run makes one untimed marker read. Each stream's `change_stream_closed` line must follow the marker's `request_completed` line in the server's own log order, with no clock involved;
+  - anything other than exactly none or four client connections to the test port, reported by `netstat` within 15 s on the monotonic clock, before each block's reads (it needs Windows `netstat`).
+
+  A report is valid only with every read answered and paired with the server's `request_completed` record, 1,200 per read and condition. The server and every reader process are stopped on every exit. Ctrl+C only records the request: the run stops at its next check between measuring steps, usually within seconds, then cleans up and writes both reports marked "interrupted". If the measurements finish before the run acts on a press, the reports stand. The children run in their own process group, so the press does not reach them. Console output is best effort: a closed console cannot skip the cleanup or the reports.
+- **Decision.** Budget 18 is met when each read's p95 with four streams is at most 1.10 × its p95 without, on unrounded p95s, and the execution page's p95 stays under 1 s in both conditions. That page target still applies, and it is decided only on full pages: every timed execution-page read must return 50 rows. If one returns fewer, a run within the thresholds is "page target not exercised" (repeat it with a window holding at least 50 executions), while a run over them is still "not met". Only the default design counts as a decision run. `report.json`'s `verdict` and `report.md` give the same verdict: met, not met, page target not exercised, invalid, or not a decision run.
+- **Output.** A folder that must not exist yet (by default `.local/tmp/stream-latency-<UTC>/`) holds `report.md`, `report.json`, `run.json` and `server.log`. It is marked `.active` while the run and its server are alive. The marker stays if a child process is still alive or the test port is not refused afterwards.
+  - `server.log` keeps only allowed fields of each completed request and closed stream, in the server's order.
+  - The server's console output and any error are shown on the console only, never saved.
+  - The saved files name no folder, project or package and hold no configuration path or connection details.
+  - `report.md` and `report.json` are what to bring back.
+- It reads the catalog only and runs no package. It takes about 20–45 minutes, depending on the reads; close other dashboard pages first.
+
 ## Recorded results
 
 Each record keeps its date, candidate, method, decision-relevant figures, limits and evidence path. The full text of every record up to 15 November 2026, with all intermediate tables, is at `6180174:docs/API_ACCEPTANCE.md`. Timings are local observations, not p95 targets or capacity claims, unless a record says otherwise.

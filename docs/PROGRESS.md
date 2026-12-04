@@ -223,6 +223,43 @@ Updated 2 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
       Evidence: `.local/reports/frontend/20261204-p53f3-native/`. Codex review (`.local/reports/reviews/20261204-p53f3-sol/`): round 1 confirmed the poll bound for this run and asked for its evidence, the slow-poll timing, the detail page's section read and setup wording; round 2 asked for the bound's start and timing endpoints in the summary; round 3 accepted f3 (its two P4 wording points applied).
 
+  - **Stream latency tool, 4 December (user request).** The user left budget 18 open and asked for a run in the office, where the dashboard runs on the PC and SQL Server elsewhere. They also asked for a general name. `tools/stream_latency.py` is the repository's first tracked tool, so the office checkout has it, and it runs the measurement in one command ([protocol](API_ACCEPTANCE.md#stream-latency-run)):
+    - its own development server on loopback, with the budgets' settings pinned;
+    - three ordinary reads chosen from the catalog;
+    - the fixed decision design of 12 order-balanced quartets of 50 rounds, with streams from a separate reader process and each read paired with the server's SQL time;
+    - strict validity (it stops as invalid on any failed read, refused or ended stream, or unaccounted connection);
+    - a report that names no folder, project, package or configuration.
+
+    Validation:
+    - 17 unit tests (`tests/test_stream_latency.py`), including:
+      - the server log's order deciding whether a stream closed after the block's last read;
+      - a stream ended by its last chunk while still connected;
+      - a trickling answer cut off at the limit;
+      - a connection count reached after the deadline;
+      - Ctrl+C only setting a flag, even with a closed console;
+      - an answer from another process;
+      - stopping a child process;
+      - missing or unpaired reads;
+      - the page target;
+      - the unrounded verdict, and the one verdict both reports give;
+    - Python 622 (32 native skipped);
+    - local runs against the local SSISDB:
+      - a short design: all reads 200 and paired, `.active` removed, port released;
+      - a broken configuration: stopped as invalid, error on the console only, no configuration or connection text saved;
+      - a reused output folder: refused.
+
+    Codex reviews (`.local/reports/reviews/20261204-budget18-office-kit-sol/`) asked for fixes in rounds 1–8, all made, and accepted round 9:
+    - round 1: validity, process cleanup, no proxy, privacy of saved output, pinned configuration;
+    - round 2: the total read limit, ending a stream at its last chunk, exact connection counts, registering children before their handshakes, one verdict, every History candidate, an hourly window, atomic output folders, no redirects and the run header on every read;
+    - round 3: a watchdog that cuts a read off at 120 s, every reader process registered before it starts, counts only within the deadline, and the run header on error answers too;
+    - round 4: stream ends decided by the server's log order instead of reader timing, Ctrl+C held back while children start and during the final cleanup and reports, monotonic deadlines, and the execution page's 1 s target in the verdict;
+    - round 5 (the last of the default five): streams must outlive an untimed marker read made after the last timed read has fully arrived, and "met" needs full 50-row execution pages;
+    - round 6, which the user asked for: Ctrl+C now only sets a flag that the run checks between steps, so no interrupt can fall between statements, and the children run in their own process group. Every timed execution-page read must hold 50 rows for "met";
+    - round 7, also asked for by the user: the Ctrl+C handler is a single flag assignment, so it cannot fail or block wherever it lands, even a second press. Only a press that cuts the measurements short marks the run "interrupted"; if they finish first, the reports stand;
+    - round 8, also asked for by the user: console output is best effort, and the cleanup and both reports run in a `finally`, so a closed console cannot skip them;
+    - round 9 accepted the tool as ready for the office run. Its one P4 is applied: a console stream that fails once becomes None, so a closed stdout no longer turns the exit status into 120 at the final flush.
+
+    The office result is still to come.
   - **Status label, 4 December (user request).** The status beside the Refresh button is now a label: the button's height (2.2rem) and small radius, a thin border, and its tone's soft background with tone-coloured text, as status badges have it.
     - The dot takes the same tone (`--sd-tone`): Live green, Connecting, Reconnecting and Retrying amber, Stopped red, the rest grey. Loading and error text before any data stays plain.
     - In-app browser on all three pages (light and dark): the label matches the buttons' height and top, sits 6 px from them, and its text contrast is 5.15–6.77:1.
