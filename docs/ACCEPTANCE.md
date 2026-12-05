@@ -267,7 +267,7 @@ At `0c14d5c`, the detail page's five counts (`api-execution-event-counts.sql`) w
   Counts were equal for every identity and target, including an execution without messages and matching duplicate and memory heuristics. From 32,241 to 332,241 total messages the 200-message target kept the same plan shape and 612 `event_messages` reads; plan reuse across statistics changes was not established.
 - **Rejected:** `RECOMPILE` (still per-row lookups, and full scans of both message tables for the large execution), grouping by operation, `LOOP JOIN` alone, `HASH JOIN` (no plan), the legacy cardinality estimator and a warning/error-only filter (all still looked up principals for every row).
 
-NOT RUN: the office, SQL Server 2016–2019, many principals or permission rows, Scale Out messages and the legacy KPI query (`package-kpi.sql`, five separate counts with `RECOMPILE`). Evidence: `.local/reports/backend/20261205-detail-counts/`; review `.local/reports/reviews/20261205-detail-counts-sol/`.
+NOT RUN: the office, SQL Server 2016–2019, many principals or permission rows and Scale Out messages. The legacy KPI query (`package-kpi.sql`) is out of scope: no legacy updates are planned. Evidence: `.local/reports/backend/20261205-detail-counts/`; review `.local/reports/reviews/20261205-detail-counts-sol/`.
 
 ### Stream latency runs in the office: 4 December 2026
 
