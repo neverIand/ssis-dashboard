@@ -14,6 +14,11 @@ END;
 -- One conditional aggregation, separate from metadata/logging joins. Evaluate
 -- heuristics on full source text under catalog collation; return only counts.
 -- Do not join on event_message_id: public Scale Out rows can have a NULL ID.
+-- FORCE ORDER with LOOP JOIN: in the measured SQL Server 2022 plan the regular
+-- branch kept its per-key seeks, and for a reader without ssis_logreader the
+-- view's permission check reused the reader's principal rows from a lazy spool
+-- instead of looking them up for every message row; LOOP JOIN alone did not.
+-- See docs/ACCEPTANCE.md, detail event counts.
 SELECT COUNT_BIG(*) AS [all],
        COALESCE(SUM(CONVERT(bigint, CASE WHEN m.event_name = N'OnError' THEN 1 ELSE 0 END)), 0) AS errors,
        COALESCE(SUM(CONVERT(bigint, CASE WHEN m.event_name = N'OnWarning' THEN 1 ELSE 0 END)), 0) AS warnings,
@@ -22,4 +27,5 @@ SELECT COUNT_BIG(*) AS [all],
        COALESCE(SUM(CONVERT(bigint, CASE WHEN m.event_name = N'OnInformation'
            AND m.message LIKE N'%memory allocation%' THEN 1 ELSE 0 END)), 0) AS memory_warnings
 FROM catalog.event_messages AS m
-WHERE m.operation_id = @execution_id;
+WHERE m.operation_id = @execution_id
+OPTION (FORCE ORDER, LOOP JOIN);

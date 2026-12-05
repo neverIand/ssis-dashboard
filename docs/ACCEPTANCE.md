@@ -248,7 +248,26 @@ At `dfc8fec`, with synthetic executions, messages and per-operation grants inser
   | History, exact package (13 rows) | 113.4 / 114.0 ms | 84.3 / 84.3 ms | 60.3 ms |
   | Summary | 36.3 / 36.1 ms | 37.0 / 36.8 ms | 9.5 ms |
 
-NOT RUN: office attribution by statement, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, the cohort-wide warning/error sorts, pattern History in the office, detail counts, and the screens. Evidence: `.local/reports/backend/20261204-sql-perf/`; reviews `.local/reports/reviews/20261204-sql-perf-sol/` and `20261204-sql-perf-branch-sol/`.
+NOT RUN: office attribution by statement, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, the cohort-wide warning/error sorts, pattern History in the office, and the screens. Detail counts: [next record](#detail-event-counts-5-december-2026). Evidence: `.local/reports/backend/20261204-sql-perf/`; reviews `.local/reports/reviews/20261204-sql-perf-sol/` and `20261204-sql-perf-branch-sol/`.
+
+### Detail event counts: 5 December 2026
+
+At `0c14d5c`, the detail page's five counts (`api-execution-event-counts.sql`) were measured with the same rolled-back synthetic method as the [event-count study](#event-count-sql-study-4-december-2026).
+
+- **Catalog size does not matter:** a 200-message execution read 612 `event_messages` pages at 32,241, 92,241 and 332,241 total messages (seek by operation, then per-key seeks).
+- **The per-grant reader paid once per message:** for `dashboard_limited` (operation grants, no `ssis_logreader`) the view's permission branch ran for every message row (`sysowners` 4 reads per row): 5.9 s for 20,000 messages and 28.5 s for 100,000, against the default 30 s query timeout. The administrator and `ssis_logreader` took 0.4–0.6 s and 2.3–2.5 s.
+- **Change:** `OPTION (FORCE ORDER, LOOP JOIN)`. In the SQL Server 2022 plan the permission check still runs per message, but reuses the reader's principal rows from a lazy spool: `sysowners` reads were 7 for every non-empty target (4 without messages), also when the reader compiled the plan first.
+
+  | Identity | 200 / 20,000 / 100,000 messages, before | after |
+  | --- | --- | --- |
+  | Administrator | 37 / 436 / 2,526 ms | 35 / 542 / 2,462 ms |
+  | `ssis_logreader` | 48 / 552 / 2,325 ms | 39 / 529 / 2,274 ms |
+  | Per-grant reader | 56 / 5,885 / 28,520 ms | 28 / 613 / 3,562 ms |
+
+  Counts were equal for every identity and target, including an execution without messages and matching duplicate and memory heuristics. From 32,241 to 332,241 total messages the 200-message target kept the same plan shape and 612 `event_messages` reads; plan reuse across statistics changes was not established.
+- **Rejected:** `RECOMPILE` (still per-row lookups, and full scans of both message tables for the large execution), grouping by operation, `LOOP JOIN` alone, `HASH JOIN` (no plan), the legacy cardinality estimator and a warning/error-only filter (all still looked up principals for every row).
+
+NOT RUN: the office, SQL Server 2016–2019, many principals or permission rows, Scale Out messages and the legacy KPI query (`package-kpi.sql`, five separate counts with `RECOMPILE`). Evidence: `.local/reports/backend/20261205-detail-counts/`; review `.local/reports/reviews/20261205-detail-counts-sol/`.
 
 ### Stream latency runs in the office: 4 December 2026
 
