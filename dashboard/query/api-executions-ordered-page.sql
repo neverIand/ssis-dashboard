@@ -62,14 +62,14 @@ ORDER BY sort_null1 ASC,
          CASE WHEN @descending = 0 THEN r.execution_id END ASC, CASE WHEN @descending = 1 THEN r.execution_id END DESC
 -- No RECOMPILE (user decision, 15 November 2026). Measured: without it the sorted pages of a 19-execution catalog
 -- were 64-166 ms faster; some pages over 20,000 temporary executions were up to 243 ms slower, because a cached
--- plan sorts on all 12 CASE keys instead of 3. See docs/API_ACCEPTANCE.md.
+-- plan sorts on all 12 CASE keys instead of 3. See docs/ACCEPTANCE.md.
 ;
 
 -- Preserve bounded-page join order before expanding public-view permissions.
 -- Look up each page row's messages by key. Without LOOP JOIN a merge join scanned internal.event_messages from its
 -- first row once per page row, so the cost followed the catalog's whole message volume; loops rule out that shape
 -- but not every scan. The plan is now reused instead of recompiled (warm local requests compiled nothing), and the
--- pre-created table lets the next statement reuse its plan too. See docs/API_ACCEPTANCE.md, event-count SQL study.
+-- pre-created table lets the next statement reuse its plan too. See docs/ACCEPTANCE.md, event-count SQL study.
 CREATE TABLE #page_counts (execution_id bigint NOT NULL PRIMARY KEY, warning_count bigint, error_count bigint);
 INSERT INTO #page_counts (execution_id, warning_count, error_count)
 SELECT p.execution_id,

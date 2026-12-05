@@ -13,7 +13,7 @@ A layered, read-only review of the whole project, run when the user asks a newly
 
 1. **Read-only.** No tracked file changes during the review. Probes and failing tests go under `.local/tmp/`.
 2. **Coarse to fine.** Finish each layer's notes before starting the next. When a lower layer contradicts an earlier conclusion, append a correction to the earlier note instead of rewriting it.
-3. **Independent first.** Until synthesis, do not open earlier review reports (`.local/reports/reviews/`, review and handoff files under `.local/tmp/`) or expand recalled review memories. AGENTS.md, the [roadmap](roadmap.md) and the [plan](MODERNIZATION_PLAN.md) state intent. Completion and acceptance statements in [Progress](PROGRESS.md) and the acceptance documents are claims to check.
+3. **Independent first.** Until synthesis, do not open earlier review reports (`.local/reports/reviews/`, review and handoff files under `.local/tmp/`) or expand recalled review memories. AGENTS.md, the [roadmap](roadmap.md) and [architecture](ARCHITECTURE.md) state intent. Completion and acceptance statements in [Progress](PROGRESS.md) and the acceptance documents are claims to check.
 4. **Evidence.** Each finding is VERIFIED (reproduced by a test, probe, local SSISDB query or browser), PLAUSIBLE (reading only) or REFUTED. P1 and P2 findings must be VERIFIED or state why they could not be reproduced.
 5. **No duplicate gates.** Do not re-report hosting holds, environment-blocked checks or NOT RUN items already in Progress unless their premise has changed.
 6. **Provable coverage.** A ledger maps every in-scope tracked file to the unit that read it.
@@ -53,10 +53,10 @@ Follow the [local artifact rules](installation.md#local-artifacts).
 
 ## L1 — product and architecture
 
-Read AGENTS.md, the roadmap, the plan, the [documentation index](README.md) and Progress current status.
+Read AGENTS.md, the roadmap, architecture, the [documentation index](README.md) and Progress current status.
 
 - Does the architecture still serve the roadmap's constraints (read-only, loopback, one SQL identity, legacy coexistence)? Will it carry the next phases (live updates, cutover)?
-- Generate the Python and `web/src` import graphs with a script under `.local/tmp/` and compare them with the plan's boundary table: cycles, layer crossings, unused modules.
+- Generate the Python and `web/src` import graphs with a script under `.local/tmp/` and compare them with architecture's module table: cycles, layer crossings, unused modules.
 - Structural duplication across resources, such as the fence/page SQL pairs and per-resource paging and validation.
 - Runtime and dependency pins: age, known vulnerabilities, licensing.
 - Documentation ownership: overlaps and stale statements.
@@ -87,8 +87,8 @@ One sweep per theme across backend, SQL and frontend:
 | Paging and ordering | Limit + 1, cursor authentication and stability, global calculated sorts |
 | Concurrency | Frontend generations, aborts and late responses; backend threads and the reloader |
 | Resource lifecycle | Connection and cursor closing, timers, listeners, disposal, stop/join |
-| SQL work | The AGENTS SQL rules and the [workload protocol](API_ACCEPTANCE.md#workload-protocol); sample actual plans |
-| Frontend cost | Request counts, polling, DOM size, [budgets](roadmap.md#acceptance-budgets) |
+| SQL work | The AGENTS SQL rules and the [workload protocol](ACCEPTANCE.md#workload-protocol); sample actual plans |
+| Frontend cost | Request counts, polling, DOM size, [budgets](ARCHITECTURE.md#size-budget) |
 | Security | Parameter binding, text-only DOM writes, CSP compatibility, error disclosure, cross-site requests |
 | Error handling | Safe-error mapping, consistent retry and backoff |
 | Accessibility | Focus, keyboard paths, ARIA, forced colours |
@@ -140,7 +140,7 @@ For each unit, check:
 
 1. Merge duplicates and shared root causes.
 2. Verify each finding with a probe or a failing test under `.local/tmp/`.
-3. Only now read earlier reviews (`.local/reports/reviews/` and [accepted reviews](PROGRESS.md#accepted-reviews)). Tag each finding NEW, REGRESSION, KNOWN or PREVIOUSLY-DECLINED, and list earlier conclusions that no longer hold.
+3. Only now read earlier reviews (`.local/reports/reviews/` and [reviews](PROGRESS.md#reviews)). Tag each finding NEW, REGRESSION, KNOWN or PREVIOUSLY-DECLINED, and list earlier conclusions that no longer hold.
 4. Rate severity:
    - **P1:** wrong data, security exposure, crash or leak on a common path;
    - **P2:** failure under realistic conditions, or material performance or database work;
@@ -166,7 +166,7 @@ Related: Progress gate … / earlier finding …
 
 - Stop and present `findings.md` and `decisions.md`. The user chooses what to fix and how to batch it.
 - Each fix batch is a normal task with its Progress entry, tests and review, committed only on the user's word.
-- Add one line to [accepted reviews](PROGRESS.md#accepted-reviews): date, model, base commit, findings by severity and the report path.
+- Add one line to [reviews](PROGRESS.md#reviews): date, model, base commit, findings by severity and the report path.
 - Record how many NEW findings earlier reviews missed and what share was REFUTED, to judge whether reviewing with each new model is worth it.
 
 ## Pacing

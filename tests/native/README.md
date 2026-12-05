@@ -48,4 +48,4 @@ Remove-Item Env:SSIS_DASHBOARD_NATIVE_TEST_CONFIG
 Without the environment variable these tests skip during normal discovery.
 Temporary-source correctness does not validate public-view permissions, catalog
 performance or independent reader sign-in. Those remain separate native catalog
-checks in [API workloads](../../docs/API_ACCEPTANCE.md#workload-protocol).
+checks in [API workloads](../../docs/ACCEPTANCE.md#workload-protocol).

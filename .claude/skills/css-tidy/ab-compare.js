@@ -1,4 +1,4 @@
-// Computed-style A/B for the css-tidy skill (docs/FRONTEND_ACCEPTANCE.md#stylesheet-refactors-computed-style-comparison).
+// Computed-style A/B for the css-tidy skill (docs/ACCEPTANCE.md#computed-style-comparison).
 // Paste this file's text into the in-app browser's javascript_tool once per page load; it defines window.cssAB.
 //   1. await cssAB.load('<baseline sheet URL>')   fetch the baseline first, in its own call (CSP: same origin only)
 //   2. cssAB.compare({ theme: 'light' })          one synchronous snapshot/swap/snapshot/restore

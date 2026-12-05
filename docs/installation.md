@@ -136,7 +136,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-The tracked suite is database-free and includes legacy pages, API routes, schemas/examples, inputs, typed serialization, cursor/redaction rules and fake-driver cleanup. Native SQL, actual reader sign-in and network checks have separate evidence in [API acceptance](API_ACCEPTANCE.md) and the [backend checklist](BACKEND_CHECKLIST.md). Local native helpers and evidence are under ignored `.local/backend-validation/`; do not treat their absence in a fresh checkout as a unit-test prerequisite.
+The tracked suite is database-free and includes legacy pages, API routes, schemas/examples, inputs, typed serialization, cursor/redaction rules and fake-driver cleanup. Native SQL, actual reader sign-in and network checks have separate evidence in [acceptance](ACCEPTANCE.md). Local native helpers and evidence are under ignored `.local/backend-validation/`; do not treat their absence in a fresh checkout as a unit-test prerequisite.
 
 The opt-in [native SQL suite](../tests/native/README.md) runs the query tests against a real SSISDB when `SSIS_DASHBOARD_NATIVE_TEST_CONFIG` names a configuration file; without it those tests skip.
 
@@ -144,13 +144,13 @@ The opt-in [native SQL suite](../tests/native/README.md) runs the query tests ag
 npm --prefix web test
 ```
 
-Use Node's built-in `node:test` runner for focused frontend checks; run the build first, as its packaging checks require the generated manifest, entry JS, its CSS, `theme-init.js` and `favicon.svg`, and no `LICENSES.txt`, since no third-party code ships. Request/metadata/display tests cover safe failures, exact wire values, timezone projection, cancellation, deadlines and manual retry. The native-fetch and Vite development/proxy tests own ephemeral loopback listeners and close them. Flask's existing unittest suite checks packaged manifest assets at root and a simulated `/dashboard` mount without SQL or Node. On an unbuilt source checkout the asset tests that need packaged files skip and the authored-size measurement still runs; a present but incomplete build fails. These tests do not establish browser interaction, independent-reader HTTP or real SSISDB acceptance; [frontend acceptance](FRONTEND_ACCEPTANCE.md) has the real-browser procedures.
+Use Node's built-in `node:test` runner for focused frontend checks; run the build first, as its packaging checks require the generated manifest, entry JS, its CSS, `theme-init.js` and `favicon.svg`, and no `LICENSES.txt`, since no third-party code ships. Request/metadata/display tests cover safe failures, exact wire values, timezone projection, cancellation, deadlines and manual retry. The native-fetch and Vite development/proxy tests own ephemeral loopback listeners and close them. Flask's existing unittest suite checks packaged manifest assets at root and a simulated `/dashboard` mount without SQL or Node. On an unbuilt source checkout the asset tests that need packaged files skip and the authored-size measurement still runs; a present but incomplete build fails. These tests do not establish browser interaction, independent-reader HTTP or real SSISDB acceptance; [frontend acceptance](ACCEPTANCE.md#browser-procedures) has the real-browser procedures.
 
 Application logs emit `query_completed`, `request_completed`, `database_error` and `request_error`, correlated by `X-Request-ID`. Query timing includes acquisition through cleanup; request timing ends at response preparation. A successful `request_completed` is logged at WARNING with `reversed_timings` (a count) when it read rows whose end precedes their start (the count can include the one look-ahead row of a page). Logs retain resource/endpoint labels, outcomes, counts, SQLSTATE and bounded exception locations, excluding raw URLs, inputs, SQL, messages, values and diagnostic exception text. External host/proxy/access logs require separate validation. Explicit `PROPAGATE_EXCEPTIONS=True` with debug/testing restores local exception propagation; production retains safe responses.
 
 ## Local artifacts
 
-All private tools, evidence and configuration stay ignored. Commit sanitized results to [API validation](API_ACCEPTANCE.md) or the [backend checklist](BACKEND_CHECKLIST.md); keep milestone status in [PROGRESS](PROGRESS.md).
+All private tools, evidence and configuration stay ignored. Commit sanitized results to [acceptance](ACCEPTANCE.md); keep status in [progress](PROGRESS.md).
 
 | Material | Location and retention |
 | --- | --- |

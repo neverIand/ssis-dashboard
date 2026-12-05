@@ -1,19 +1,19 @@
 ---
 name: css-tidy
-description: Tidy web/src/styles.css without visible change, following the 26 November CSS pass (Next action 40). Survey, user picks batches, parsed-rule tests, browser computed-style A/B, Codex review, record. Only when the user asks to tidy, reorganise or clean up the CSS.
+description: Tidy web/src/styles.css without visible change, following the 26 November CSS pass (`a67644f`). Survey, user picks batches, parsed-rule tests, browser computed-style A/B, Codex review, record. Only when the user asks to tidy, reorganise or clean up the CSS.
 disable-model-invocation: true
 ---
 
 # CSS tidy
 
-One run = one pass over `web/src/styles.css`: survey, the user's choice of batches, implementation, proof that nothing visible changed, review, record. Follow `AGENTS.md`, `docs/installation.md#local-artifacts` and the [stylesheet procedure](../../../docs/FRONTEND_ACCEPTANCE.md#stylesheet-refactors-computed-style-comparison). Keep one plan step per stage below.
+One run = one pass over `web/src/styles.css`: survey, the user's choice of batches, implementation, proof that nothing visible changed, review, record. Follow `AGENTS.md`, `docs/installation.md#local-artifacts` and the [stylesheet procedure](../../../docs/ACCEPTANCE.md#computed-style-comparison). Keep one plan step per stage below.
 
 ## 0. Start
 
 - Require a clean tree on `dev-next` and no other `.active` run. Otherwise ask whether to wait.
 - Record `HEAD` as the baseline. Create `.local/tmp/css-tidy-<YYYYMMDD>-<NN>/` with `.active` (the run dir) and `.local/reports/frontend/<YYYYMMDD>-css-tidy/` (the report dir).
 - Build the baseline now, before any edit, and keep its sheet: `npm --prefix web run build`, then copy `dashboard/static/app/assets/styles-*.css` (the one shared stylesheet since the per-page split) to `<run>/before.css`. Use `npm_config_cache=.local/npm-cache` and `.local/venv314/Scripts/python.exe`.
-- Read the last CSS pass in `docs/PROGRESS.md` (Next action 40 and any later one) and `git log --oneline -- web/src/styles.css` since it, so the survey knows what was already decided.
+- Read `git log -- web/src/styles.css` from the 26 November pass (`a67644f`) on, including the commit messages, so the survey knows what was already decided.
 
 ## 1. Survey (read-only)
 
@@ -36,7 +36,7 @@ Present the batches and ask which to do (default: every no-visible-change batch)
 - Merge only real duplicates. Do not join unrelated components because they share one declaration.
 - Tokens only for identical values. A rem value that scales with the root font (the result badge's `0.2rem`) stays rem. Status colours go through the `--sd-tone`/`--sd-tone-soft` mapping.
 - Breakpoints use range syntax with the current exact bounds.
-- After nesting or moving rules, check source order: moving a rule changes which equal-specificity rule wins (Next action 40 found zero-duration dots taking the status colour this way).
+- After nesting or moving rules, check source order: moving a rule changes which equal-specificity rule wins (the 26 November pass found zero-duration dots taking the status colour this way).
 - Tests ask which value applies, never how the sheet is written: use `web/tests/css-rules.js` (`loadStylesheet`, `get`, `expectStyle`, `setting`). Only the token-spelling rules in `design-system.test.js` may read the text. If the helper throws on new syntax, extend it with cases in `css-rules.test.js` instead of working around it.
 - Mutation check for the rules this pass touched: a script in the run dir (model: `.local/reports/reviews/20261126-css-pass-sol/mutate_tests.py`) removes or alters each one, confirms a test fails, and runs one harmless control that must pass. Restore the sheet after each mutation.
 
@@ -73,6 +73,6 @@ Codex reviews; Claude implements. Write `.local/reports/reviews/<YYYYMMDD>-css-t
 
 ## 7. Record and finish
 
-- Add a Next action to `docs/PROGRESS.md` in the style of item 40, as a short receipt: batches and the user's words, review rounds and the accepting round, validation counts, A/B coverage and the conditions not run, authored and packaged byte deltas.
-- Change `docs/FRONTEND_ACCEPTANCE.md` only if the procedure itself changed.
+- Put the receipt in the commit message: batches and the user's words, review rounds and the accepting round, validation counts, A/B coverage and the conditions not run, authored and packaged byte deltas. While the run is open it has a `docs/PROGRESS.md` entry like any code task; once committed, reduce it as that file's documentation-maintenance rule says (styling entries may be dropped).
+- Change `docs/ACCEPTANCE.md` only if the procedure itself changed.
 - Remove `.active` once no process of the run is left. Commit only on the user's word, on `dev-next`; never push.

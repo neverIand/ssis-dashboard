@@ -1,5 +1,5 @@
 """Stream latency run: ordinary API latency with and without open change streams, on this PC's development server
-against the SSISDB in your configuration. It decides budget 18 (P5.3f; docs/API_ACCEPTANCE.md, "Stream latency run").
+against the SSISDB in your configuration. It decides budget 18 (P5.3f; docs/ACCEPTANCE.md, "Stream latency run").
 
 What it does (about 20-45 minutes; read-only SQL, no package runs):
 1. starts its own development server on a loopback port: runserver.py's application, stream request handler and

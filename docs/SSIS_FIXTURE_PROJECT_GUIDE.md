@@ -6,7 +6,7 @@ Create one dedicated project with two packages. The existing sample ETL supplies
 
 The packages below use SSIS control flow and one C# Script Task. They open no database/file/network connections. Their work consists of emitting explicitly labeled fixture events, waiting for at most 60 seconds per invocation, and optionally reporting an intentional failure. Catalog execution logs are the only intended persistent output.
 
-**Current lab status: project deployed; steps 7–10 completed and validated on 15 October 2026.** The recorded run includes six history seeds, all case types below, additive reader grants, both actual Windows reader accounts and the optional second-folder history test. [The checklist](BACKEND_CHECKLIST.md#completed-fixture-validation-15-october-2026) records 84 HTTP requests, 628 passing assertions and the remaining separate gates.
+**Current lab status: project deployed; steps 7–10 completed and validated on 15 October 2026.** The recorded run includes six history seeds, all case types below, additive reader grants, both actual Windows reader accounts and the optional second-folder history test. That run made 84 real HTTP requests with 628 passing assertions; the [legacy and backend checks](ACCEPTANCE.md#legacy-and-backend-checks) list the remaining separate gates.
 
 For a fresh project, build/deploy with steps 1–6, then use steps 7–10 for execution and validation. Coordinate the bounded running cases with the dashboard review.
 
@@ -361,4 +361,4 @@ WHERE execution_id IN (0, 0) ORDER BY execution_id;
 
 Expect admin flags zero for both; logreader one only for the normal reader. It sees both selected IDs, while the limited reader sees only the chosen visible ID. Confirm folder/project navigation too. Keep separate private `.local/backend-validation/dashboard-reader.cfg` and `dashboard-limited.cfg`, using the working config's runtime/timeouts. With Windows authentication their identity comes from the process account; keep any SQL-auth UID/PWD only in the relevant ignored config. Keep passwords out of chat and tracked files.
 
-Record actual reader HTTP/hidden-row results in [the consolidated checklist](BACKEND_CHECKLIST.md#reader-visibility). The initial session-impersonation audit was setup evidence; the actual-account replay has now finished these checks. Reuse the local helper when repeating them against another run.
+Record actual reader HTTP/hidden-row results in [the legacy and backend checks](ACCEPTANCE.md#legacy-and-backend-checks). The initial session-impersonation audit was setup evidence; the actual-account replay has now finished these checks. Reuse the local helper when repeating them against another run.

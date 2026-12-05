@@ -1,7 +1,7 @@
 import { record } from './api.js';
 
-// One change stream per sharing group: browser, origin and application base (P5.2 record item 7 and the tab-sharing
-// decision). The visible tab that holds the group's Web Lock leads: only it opens the EventSource, runs the handshake
+// One change stream per sharing group: browser, origin, application base and PROTOCOL (docs/ARCHITECTURE.md, Live updates, and the
+// tab-sharing decision). The visible tab that holds the group's Web Lock leads: only it opens the EventSource, runs the handshake
 // timeout, the probe backoff and the HEAD check, and it relays frames and connection state to the group's other tabs
 // over a BroadcastChannel. Each tab keeps its own visibility: a hidden tab neither leads nor waits to lead, so no stream
 // runs while every tab is hidden, and a tab that returns to view gets a resync before its frames count again.
@@ -10,8 +10,8 @@ import { record } from './api.js';
 // Before following a message, a tab checks that the term's lock is still held, so a term that has ended is never
 // followed, whatever of its messages arrives late. The backoff and a HEAD stop pass to the next leader in the relayed
 // state, as far as it heard them: a handover can cost one extra probe, and a stop that a leader had not yet relayed can
-// cost one more HEAD (the plan's stated limit). Every new connection opens with a resync, so a tab that briefly
-// followed a leader on its way out loses no change.
+// cost one more HEAD (the stated limit in ARCHITECTURE.md). Every new connection opens without a cursor, so with a
+// resync (or stale, then polling), and a tab that briefly followed a leader on its way out loses no change.
 const PROTOCOL = 1;
 export const HANDSHAKE_MS = 10000; // budget 8: the first frame of a connection or reconnection
 export const PROBE_BACKOFF_MS = Object.freeze([30000, 60000, 120000, 240000, 300000]); // budget 15

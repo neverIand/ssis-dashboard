@@ -1,0 +1,210 @@
+# Architecture
+
+How the modernized dashboard is built and why. [The roadmap](roadmap.md) owns scope and phases, [progress](PROGRESS.md) owns status and open decisions, [the API contract](API_CONTRACT.md) and [OpenAPI](openapi.yaml) own the interface.
+
+## Modules
+
+Keep Python, Flask, pyodbc and checked-in SQL. Serve a read-only API and prebuilt browser assets from the same origin. Organize functions around operations; introduce a class only when its state and lifecycle belong together. No ORM, application database or framework migration.
+
+| Boundary | Responsibility |
+| --- | --- |
+| `dashboard/__init__.py`, `config.py`, `wsgi.py`, `version.py` | Application construction, private configuration and the WSGI entry point |
+| `browser_policy.py`, `observability.py` | Fetch Metadata isolation and response headers; safe log events and request-local timing |
+| `api.py`, `api_validation.py`, `errors.py`, `timezones.py` | HTTP inputs, capabilities, safe response/status handling and display-zone validation |
+| `frontend.py`, `templates/app/` | Native shells, validated packaged-entry assets, prefix-aware bootstrap URLs and the build-failure response |
+| `executions.py`, `execution_order.py`, `navigation.py`, `metrics.py`, `timeline.py`, `inspection.py`, `executables.py`, `children.py`, `events.py`, `values.py`, `history.py`, `estimates.py` | Resource-specific query coordination and DTO assembly; opt-in active-run estimates with a bounded per-process cache |
+| `db.py`, `query/` | Bound SQL, timeouts and ownership of each connection and cursor |
+| `timestamps.py`, `serialization.py`, `cursors.py` | Exact typed data, explicit JSON primitives and authenticated paging state |
+| `changes.py`, `detector.py`, `stream.py`, `query/detector-*.sql` | Change detection and the change stream ([live updates](#live-updates)) |
+| `ssis.py`, `views.py`, `filters.py`, `processors.py`, `validation.py`, legacy templates | Retained legacy presentation |
+| `legacy_navigation.py` | Opt-in translation of legacy bookmarks to native pages, without catalog reads |
+| `web/src/entry-*.js`, `main.js`, `app.js`, `*-screen.js` | One build entry per page; `main.js` starts its screen, reports startup errors, disposes on `pagehide` and reloads on a persisted `pageshow` |
+| `web/src/api.js`, `bootstrap.js`, `display.js`, `ui.js`, `theme-init.js`, `loading-space.js` | Same-origin requests and safe errors, metadata startup, typed display, shared controls, the pre-paint theme and reserved loading space |
+| `web/src/selection.js`, `filters.js`, `table-order.js`, `catalog-search.js`, `navigation.js`, `range-editor.js`, `time-range.js` | Selection, filters, table order, catalog pickers and time ranges |
+| `web/src/refresh-loop.js`, `change-stream.js`, `live-updates.js` | One refresh owner per screen; the shared change stream |
+| `web/src/overview.js`, `timeline.js`, `detail*.js`, `section-table.js`, `history*.js`, `render-*.js`, `chart-view.js` | Screens, their sections and renderers |
+
+The initial mode is loopback under one configured SQL identity; browser headers cannot select it. Each query opens its own connection and reads live catalog views, so a cursor is not a database snapshot. Read-only access may create connection-local temporary tables and never modifies SSISDB objects or data.
+
+## Data and legacy boundary
+
+The legacy adapter stays beside the API until the native screens replace it. The API corrects mixed time cohorts, wildcard sentinels, formatted string types and unbounded reads without changing the legacy baseline. NULL timings and unknown numeric codes stay as they are; child invocations are observations; estimates stay separate from actual timing. [The contract](API_CONTRACT.md) owns the rules.
+
+## SQL and resources
+
+- Ordinary sorts seek and select the bounded page before metadata, logging and event enrichment. Global calculated sorts may compute keys over the whole cohort, with narrow working rows where measured.
+- Event aggregation stays isolated from unrelated joins. Page-bounded event counts use a pre-created count table and `OPTION (FORCE ORDER, LOOP JOIN)`, which rules out the measured merge join that scanned the whole message table once per page row; it does not rule out every scan, so recheck the plan when the SQL or the volume changes ([study](ACCEPTANCE.md#event-count-sql-study-4-december-2026)).
+- A bounded result does not bound source scans, permission checks or history growth. Validate scans, rows, logical/LOB reads, spills, compilation, response size and elapsed time under representative identities ([workload protocol](ACCEPTANCE.md#workload-protocol)). Keep verified reductions in work despite noisy small-catalog timing unless they cause a material regression or disproportionate complexity.
+- Use `RECOMPILE` only where measured plans justify it. Never modify system indexes, use internal-table permission shortcuts, `NOLOCK` or a result cache that hides work.
+- Bind parameters; keep exact 100-ns timestamps (`CONVERT(datetimeoffset(7), ?)`), BIGINT strings and explicit serializers. Use `declared_parameters=True` only when the SQL declares every input type.
+- Each query closes its cursor and connection, attempts both after a failure, and logs safe metadata after cleanup. Browser cancellation does not cancel SQL; driver timeouts bound it.
+
+## Frontend
+
+### Dependencies and browsers
+
+Vanilla ES modules, native DOM/events/fetch, semantic HTML and authored CSS. Vite builds the assets; a chart or table library needs a demonstrated benefit in interaction, accessibility, maintenance, size and lifecycle, with licensing reviewed. No public font, script or analytics requests.
+
+The floor is Baseline 2025 (Chrome/Edge 143, Firefox 146, Safari/iOS 26.2), with no older-browser polyfills. `theme-init.js` marks a browser without invoker commands and the header shows a notice; the page still starts. Theme colours are `light-dark()` tokens resolved by the root `color-scheme`. Pickers use `popover="auto"` with declarative invokers; info tips use `popover="manual"`. A shared positioner clamps top-layer panels to the viewport after `toggle`; owned popovers close on disposal.
+
+`web/` owns the source and locked build inputs; the ignored `dashboard/static/app/` is generated and shipped with prepared deliveries, so runtime needs no Node. The Flask shell rereads the manifest, validates assets and runs no SQL; a missing or invalid build gives a safe 503 without disabling legacy, API or health routes.
+
+### Security headers
+
+Native shells send `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` and are `no-store`. Scripts and styles are external same-origin files, configuration is a non-executable JSON block, DOM writes are text only. Legacy pages and the shared 503 keep framing-only CSP; Fetch Metadata isolation, `nosniff` and `X-Frame-Options: DENY` apply everywhere. Only `/static/app/assets/*` responses are cached immutable for a year.
+
+Request helpers allow only same-origin GETs inside the API base, reject redirects and validate envelopes, consumed fields and request IDs. Only fixed safe errors are shown. Metadata owns limits, statuses, sorts, capabilities and the display zone; its bootstrap has a 10 s deadline and manual Retry.
+
+### Size budget
+
+Each native page's initial load (its entry, the entry's static imports, their CSS and `theme-init.js`, summed as deterministic gzip-9 bytes) must stay within **64 KiB (65,536 bytes)**. Each lazy chunk may add at most **32 KiB (32,768 bytes)** beyond what the page already loaded. The total of all `.js`/`.css` and the authored source size are reported, not enforced (the user, 26 November and 1 December 2026). `python -m unittest tests.test_frontend_assets` checks the ceilings after `npm --prefix web run build`; `python -m tests.source_size` prints the totals; the 140-character JS line guard keeps normal formatting.
+
+There is one build entry per page with shared chunks and one shared stylesheet. There are no lazy chunks yet; the first one needs a loading and failure state ("This part could not load. Reload the page.", no automatic retry) and the previous build's hashed files must stay available across a deploy.
+
+### Layout
+
+Soft grey light/dark tokens, system fonts, status colours with text labels and compact controls. System follows the OS; Light/Dark (`sd-theme`, applied before paint and synchronized across tabs) and the History chart's open state (`sd-history-chart`, read when the chart mounts) are the only persisted preferences. Content widens to 120 rem; narrow layouts scroll tables and tabs internally. Loading reserves header, status and table/chart geometry; keyed rows keep focus and scroll, and focus the user moved is never reclaimed. Geometry is checked in a browser, not inferred from DOM tests.
+
+### Overview state
+
+`overview.js` owns the applied selection, effective bounds, cursor paths, requests and generations; renderers own the DOM. Draft inputs, applied selection and display preferences stay separate.
+
+- **URLs** hold the validated selection, sort, limit and relative preset tokens only. Exact catalog names are neither trimmed nor normalized; omitted scope means all, and a literal `all` stays selectable. A folder change clears its project. Invalid URLs clear the view and offer a reset.
+- **Pickers** are lazy and cancellable: browse at `default_limit`; search scans at `max_limit` within `20 * default_limit` rows per action, with explicit continuation; 15 s per request.
+- **Created bounds** use the display zone. Date-only ranges include both dates; timed upper bounds are exclusive. DST gaps are rejected and repeated times need an explicit occurrence. Relative presets (`created=24h|7d|30d|180d|today`) are anchored on the server's time plus monotonic elapsed time.
+- **A cycle** reads executions, then the all-status summary, then the timeline if open, each with a 30 s deadline. The list supplies exact bounds; cards ignore the selected status. A list failure stops the cycle; a summary failure does not stop the timeline.
+
+| Trigger | Page behaviour |
+| --- | --- |
+| Selection, order or size change | Clear data and cursor paths; page one; reject obsolete generations. |
+| Refresh page one | Re-resolve relative bounds, keep explicit ones, take a new upper fence. |
+| Refresh a later page | Replay its cursor with the original bounds and fence. |
+| Expired or invalid cursor | Explain one first-page reset; further failure waits for the user. |
+| Back/Forward within one document | Reuse a recent page path (at most eight kept). |
+| Reload, navigation or persisted `pageshow` | Reload at page one from the URL, with the history entry's pause. |
+
+All sorts are global server sorts with stable ties; pages are never reordered locally. Summary links select statuses; Total clears status and Other selects the remaining codes.
+
+### Refresh
+
+One non-overlapping owner per screen runs manual refresh, polling, frames and visible return. The next cycle waits `min(300000, max(30000, ceil(cycle_ms * 5), failure_backoff_ms))`, with transient backoff 30/60/120/240/300 s; success resets failures and nonretryable errors stop automation. Manual Refresh is immediate and coalesces. Durations use the monotonic clock.
+
+Pause survives selection changes and is kept per browser history entry (`history.state`); new entries inherit it, a typed URL or new tab starts unpaused. Hidden documents schedule nothing; an eligible visible return starts one cycle only if none has completed yet or the delay has elapsed since the last completion, otherwise it keeps the original due time; a frame still pending from before the tab hid makes the return refresh at once unless failure backoff is running. With live updates on, the return's new or joined stream also sends a `resync`, which requests one refresh. Work active on return counts as the refresh. Everything is disposed together on `pagehide`.
+
+Transient failures may keep labeled prior data in the same authorized scope; a changed selection clears it, malformed data clears the resource, and 401/403 clears the page. Refresh patches keyed rows and keeps scroll and focus.
+
+The timeline consumes server-defined UTC/calendar buckets with zero filling and never downgrades an excessive Hour request. Stacked bars show succeeded, failed and other, with a table alternative. A fresh Overview starts with the timeline closed on Day; chart state stays out of URLs and storage.
+
+### Execution detail and History
+
+`/app/executions/{id}` is a database-free shell for a validated decimal ID; it loads metadata, then the authorized base execution. One detail owner holds the ID, generation, base observation, section state and refresh lifetime; an ID change rejects all late results. A missing, hidden or denied base stops automatic retries; a section denial clears only that section.
+
+The active tab (Events, Executables, Package calls, Parameters, Overrides or History) is the only section a refresh reads: base, then that section. Disabled tabs explain their policy and send nothing. `section-table.js` shares controls, Retry, keyed rows, focus, scroll and disclosures across sections.
+
+| Section | Boundary |
+| --- | --- |
+| Executables | Statistics-ID invocations with exact paths, nullable timings and their own result vocabulary. |
+| Package calls | Start-event observations; Start/end recorded versus End unconfirmed describes pairing, never child success. |
+| Events | Category plus applied literal search over the full source; text and coverage stay exact. |
+| Parameters / Overrides | Independent pages; parameters ordered by `object_type, execution_parameter_id`, overrides by `property_id`. Sensitive, redacted, NULL, empty and truncated stay distinct. `values` gates both; `override_values` also gates override values. |
+| History | Identity from the authorized base; every known status requested; its own order, cursor and paging. |
+
+A base read with a non-null `ended_at` lets the current cycle finish, then stops automatic refresh and Pause; manual Refresh and section actions remain, and a focused Pause hands focus to Refresh. A later running read restores eligibility and the prior pause. Fragments hold only the tab and event category; without one, a failed execution (status 4) opens Events/Errors when events and the errors kind are available, otherwise Executables. Tab changes replace history entries.
+
+`/app/history` is independent of detail. Its URL holds the match mode (exact, or explicit `match=like` with legacy `*` translation), scope, statuses, order and limit. It selects the bounded ID page before enrichment and estimates each row from prior visible successes of that row's exact package. No execution acts as an authorization proxy; hidden scopes give an empty collection. The loaded-page chart adds no requests; the table is its text alternative.
+
+The `overview` return parameter is a validated selection, never an arbitrary URL. Search drafts and cursors never enter URLs or storage.
+
+## Live updates
+
+The detector and the stream are separate. SSE is the transport; WebSockets need a concrete bidirectional requirement.
+
+### Detector
+
+`detector.py` owns one polling thread per application, off by default (`CHANGE_DETECTION_ENABLED`); `changes.py` holds its pure state. `wsgi.py` creates but never starts it; `runserver.py` starts it once, outside the reloader's watcher.
+
+- **Seed** (`detector-seed.sql`): the highest visible operation ID as the mark, up to 257 newest active executions (statuses 1/2/5/8; 256 are kept and a 257th marks an overflow), the committed IDs among the newest 256 operation IDs, and which carried gaps have committed. It runs at start, after an outage longer than the gap window, after unexpected poll rows, and at most once per gap window while the state is incomplete.
+- **Poll** (`detector-poll.sql`, one database call per page): up to 512 tracked IDs (active executions and ID gaps) and the next 201 operation IDs above the mark, looked up by key. A cycle reads at most five pages, publishes each as it is read, and continues without waiting while a backlog remains. Gaps are re-read for the gap window: the greater of 60 s and three intervals (60 s, twelve polls, at the default 5 s). Overflow marks the state incomplete with a `resync`.
+- **Events** (`created`, `changed`, `removed`, `resync`, carrying only ID, status and end time) enter a bounded log. A subscriber's cursor is `<generation>:<sequence>`; a cursor from another generation, newer than the log or older than it gets `resync` without SQL.
+- **Health:** running and not stopping, seeded and complete, and a successful poll since the latest seed within the freshness bound (the greater of 15 s and three intervals), published under the condition lock; a seed clears the successful-poll mark, and `stop()` marks the detector stopping and wakes readers.
+- **Limits:** it can miss an untracked ID outside the first seed's lookback that commits later, an ID that commits after its gap's last read, a terminal execution that changes again or is deleted, a `removed` execution that returns, and states that begin and end between polls. The calibration refresh corrects what falls inside the page shown.
+
+### Stream
+
+`GET /api/v1/changes` (`text/event-stream`) carries notifications only; pages refetch through the ordinary operations under current visibility. [The contract](API_CONTRACT.md#change-stream) owns frames, errors and admission. Exactly one frame opens each connection:
+
+| Condition | Frame | Client action |
+| --- | --- | --- |
+| Detector stopping or unhealthy | `retry:` 30 s, then `stale`; the stream ends | poll |
+| No or malformed cursor, a `resync` from the log, or the detector's own `resync` | `resync` | reload what it shows |
+| A batch with events | `changes` `{"ids": null}` (anonymous) | refresh |
+| Valid cursor, nothing new | `changes` `{"ids": []}` | count as live |
+| Later, an empty read once a heartbeat is due (15 s since the last write) | comment heartbeat | none |
+
+- **Anonymous frames:** every `changes` frame with events carries `{"ids": null}` until the user decides a catalog may name IDs (a terminal execution that becomes invisible could otherwise be named to a later subscriber).
+- **Lifetime:** 300 s, ending with `retry:`; heartbeat 15 s; the browser reconnects with its last parsed ID, so a cut before a frame's blank line replays from the earlier cursor.
+- **Capacity:** 4 streams per process by default (`CHANGE_STREAM_MAX_STREAMS`, 1–64), below the server's threads; one more gets 503 `stream_capacity`. On the development server a GET waits up to 2 s for a slot.
+- **Admission:** loopback peers only (otherwise 404). A request with a `Sec-Fetch-Site` header needs `same-origin` (the rest of `/api/v1` accepts `none`, the stream does not); a request without that header is admitted, and an admitted GET counts against the same cap; HEAD and OPTIONS run the checks without taking a slot. The stream flag requires `CHANGE_DETECTION_ENABLED` and `/meta` reports `capabilities.change_stream`.
+- **Development-server write path:** `StreamingRequestHandler` gives every write what remains of a 30 s progress deadline, skips Werkzeug's post-response drain, waits up to 5 s for a reader to close after a complete stream, then resets every ended stream (linger 0) and only then releases the slot. A waiting stream peeks its socket every second, so a closed reader frees its slot within about a second; a reader that only half-closed reads on, and its later full close is found by a later check if it shows as a reset, otherwise at the next write. A stream holds a thread but never a database connection.
+- **Workers:** one serving process with threads owns the only detector. Several workers would each poll SSISDB and give clients `resync` as they move; that needs a measured load and a routing decision first. Change cursors are positions, not signed tokens. The detector, its log and its generation must be created in the serving process: a host that loads the application before forking workers would give every worker the same generation.
+- **Scope:** one detector serves one SQL identity. If hosting adds endpoint authorization or delegated identity, detectors are keyed by approved SQL scope and a subscriber's scope is rechecked at every reconnect. A stream ends at the earlier of its lifetime and a known expiry of the subscriber's authorization; a change of a detector's scope starts a new log generation and ends the streams opened under the old one. Bytes already buffered on the path can still arrive after authorization expires; the revocation delay is a hosting policy decision. A shared deployment also needs concurrency and connection-rate limits per authorized principal or scope.
+
+### Client
+
+`change-stream.js` keeps one stream per sharing group (browser profile, origin, application base and the client's protocol version, so tabs on different versions during a rollout use separate streams):
+
+- The visible tab holding the group's `Web Lock` leads: it alone opens the `EventSource`, runs the 10 s handshake timeout, probes and sends `HEAD`, and relays its state and frames over a `BroadcastChannel`. Each term holds a second lock named for it, so messages from an ended term are never followed.
+- Hidden tabs withdraw, so no stream runs while every tab is hidden. Every new `EventSource` opens without a cursor, so it opens with `resync`, or `stale` when the detector is unhealthy; a tab that joins a live group gets its own `resync`.
+- When the stream is unavailable (non-200, `stale`, handshake timeout, repeated errors) tabs poll, and the leader probes on the 30/60/120/240/300 s backoff, at most one probe per group. After a probe that times out or whose source closes, `HEAD /api/v1/changes` checks admission: 401/403 stops probing; `stale` or an invalid frame goes straight to polling and the backoff. A tab leaves polling only after its own successful refresh on the current connection. The fallback passes to the next leader only as far as it heard it (one extra probe or `HEAD` at most; the user's decision, 3 December 2026).
+- Without a secure context, `Web Locks`, `BroadcastChannel`, `EventSource` or `performance.now`, each tab polls.
+
+`createRefreshLoop` treats a frame as a refresh request. The opening `{"ids": []}` of a reconnect with a cursor requests nothing; a reconnect can also open with the replayed changes or a `resync`, and an opening `stale` means polling, not a refresh. The first page load can already be under way when the opening `resync` arrives. Overview and History refresh on every `resync` and on every `changes` frame whose `ids` is null or not empty; a detail page on a `resync` or a frame that is anonymous or names its execution. One pending flag per owner: a frame during a read causes exactly one more coalesced read, and only a successful full read begun after the frame clears it. Pause, visibility and the ended-execution rule still apply. While the stream covers a page with no active row, the next refresh is the 5-minute calibration, counted from the last successful full read (a timeline or section read does not postpone it); a retryable failure still uses the ordinary backoff, and pending frames wait for it; active rows keep the timed refresh, since the stream tracks lifecycle only, not events inside a running execution.
+
+Each page's status label beside Refresh shows a dot and one word: Live (green), Connecting or Reconnecting (amber), Polling (grey, also without live updates), Paused, Retrying (amber), Stopped (red), and on detail Ended or Failed. The title gives the observation time and the reason. A page shows Live only once a refresh has confirmed the stream.
+
+### Budgets
+
+Approved by the user on 2 December 2026; measured on the development server ([results](ACCEPTANCE.md#recorded-results)). Production values are set on the chosen server and proxy under the hosting hold.
+
+| # | Budget | Value |
+| --- | --- | --- |
+| 1 | Detector poll interval | 5 s |
+| 2 | Change-to-frame latency | ≤ interval + 1 s at p95 (6 s) |
+| 3 | Detector poll cost | Idle: no execution rows. Busy: ≤ 2,000 logical reads (`#ops` and `#det`) and ≤ 100 ms SQL per poll page |
+| 4 | Detector seed | Only when the rules call for one; ≤ 1,500 logical reads (`#ops` and `#det`; table variables not counted) and ≤ 200 ms at 100,000 executions |
+| 5 | Freshness bound | 3 poll intervals (15 s) |
+| 6 | Heartbeat | 15 s; no idle disconnects on the chosen server and proxy |
+| 7 | Stream lifetime | 300 s, ending with `retry` |
+| 8 | Handshake timeout | 10 s to the first frame, then polling |
+| 9 | Streams per process | 4, below the server's threads |
+| 10 | Event log size | 1,000 events |
+| 11 | `ids` size bound | 100 IDs per frame, else `null`; unused while frames are anonymous |
+| 12 | Slow-client progress deadline | 30 s without write progress ends the stream |
+| 13 | Reclaim deadline | Slot, thread, socket and buffered bytes at baseline within 30 s of a stream ending |
+| 14 | Calibration refresh | 5 min for visible eligible pages with no active row |
+| 15 | Probe backoff | 30 / 60 / 120 / 240 / 300 s, one probe per sharing group |
+| 16 | Leader handover | A new leader streams within 2 s; no stream while all tabs are hidden |
+| 17 | Browser connections | One stream per sharing group; with 1, 6 and 7 tabs every snapshot and refresh gets a connection within its deadline, and no data read waits for a stream to end |
+| 18 | Ordinary API latency with streams open | p95 within 10 % of the same run without streams |
+
+### Production
+
+On the chosen authenticated proxy and server, the enabling gate is a test with compression and response buffering off for the stream: slow and stopped readers must produce back-pressure and end within the progress deadline, and resources must be reclaimed within budget 13 while API latency stays within budget 18. Repeat the recovery cases (including `stale` during a probe's refresh, which must leave the page polling until a later probe and refresh succeed), the capacity cases (1, 6 and 7 tabs, with the stream opening before and after the snapshot reads; record browser queueing, API latency, 503 counts and threads in use, counting detector reads apart from page refetches; no data read may wait for a stream to release its connection) and the transport cases and validate URL prefixes and idle timeouts; the heartbeat must stay below the shortest idle timeout on the path. Waitress 3.0.2 is a Windows candidate (`outbuf_high_watermark` counts every pending byte; `channel_timeout` skips busy connections; `send_bytes` above 1 can hold heartbeats). Until the gate passes, streaming stays off on that stack.
+
+## Identity and hosting
+
+`/api/v1/server` returns only the SQL server label legacy shows (`@@SERVERNAME`, or `DEMO` on SQL Azure), read once per page with a 10 s browser deadline and driver login and query limits of at most 5 s; a failure shows an unavailable label without retries. `/meta` stays database-free.
+
+Legacy routes use Flask URL generation for every link and asset. Names containing `/` or `\` use the strict `/legacy/overview` and `/legacy/history` query aliases. Supported `?native=1` legacy URLs are translated before legacy handlers and SQL into prefix-safe redirects; unsupported input gets a database-free 409 with explicit choices ([mapping](legacy.md#bookmark-mapping)). Legacy history conversion keeps its actual 2/7 status scope. Exact Overview conversion stays conservative, and neither path queries SQL.
+
+Local development binds to `127.0.0.1`. Shared hosting needs an approved audience, an authenticated HTTPS proxy with no bypass and an approved SQL read scope. A shared SQL account exposes its scope to every authorized viewer; per-user rights need endpoint authorization or identity delegation. Trust proxy headers only through the configured boundary; no wildcard CORS or cross-user caches. API events and values are off by default; sensitive values stay NULL in SQL and serialization.
+
+Hosting is deferred (15 October 2026). When resumed: choose the server, proxy, runtime, certificates and service identity and repeat native checks under that identity; review encryption settings for an ODBC Driver 18 migration; the legacy container is not current evidence.
+
+## Rollout and rollback
+
+Native and legacy pages coexist; local delivery does not retire legacy or change the homepage. Before shared deployment: settle the supported SQL/ODBC/platform matrix, resolve any local legacy customizations, test a separate binding, complete the identity, browser, workload and host checks, rehearse an explicit homepage switch and rollback, and keep the previous application and supported bookmarks. No SSISDB schema migration is needed. Preserve Apache-2.0 and dependency attribution. Publication follows the personal-fork-only repository workflow in `AGENTS.md`.
+
+## References
+
+[Flask factories](https://flask.palletsprojects.com/en/stable/patterns/appfactories/), [pyodbc connections](https://github.com/mkleehammer/pyodbc/wiki/Connection), [SSIS execution visibility](https://learn.microsoft.com/en-us/sql/integration-services/system-views/catalog-executions-ssisdb-database?view=sql-server-ver17), [ODBC encryption settings](https://learn.microsoft.com/en-us/sql/connect/odbc/dsn-connection-string-attribute?view=sql-server-ver17), [Vite builds](https://vite.dev/guide/build.html), [SSE](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), [Flask streaming](https://flask.palletsprojects.com/en/stable/patterns/streaming/), [Waitress design](https://docs.pylonsproject.org/projects/waitress/en/stable/design.html).

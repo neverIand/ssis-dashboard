@@ -2,7 +2,7 @@
 
 Development server only, loopback peers only, off by default (CHANGE_STREAM_ENABLED). A stream holds a
 thread but never a database connection: it waits on the detector's condition and picks one frame per
-read by the frame table of the P5.2 record (docs/MODERNIZATION_PLAN.md, Production live updates).
+read by the frame table of the stream design (docs/ARCHITECTURE.md, Live updates).
 StreamingRequestHandler, which runserver.py passes to app.run, owns an accepted stream's write path.
 """
 
@@ -387,7 +387,7 @@ def _linger_zero(sock):
 
 
 class StreamingRequestHandler(WSGIRequestHandler):
-    """Development-server handler that owns the teardown of an accepted change stream (plan item 3).
+    """Development-server handler that owns the teardown of an accepted change stream (docs/ARCHITECTURE.md, development-server write path).
 
     After a complete stream (its terminal chunk written) the reader gets until CLOSE_WAIT_SECONDS, and never past
     RECLAIM_SECONDS after the stream ended, to close its end, as EventSource does once the terminal chunk arrives.

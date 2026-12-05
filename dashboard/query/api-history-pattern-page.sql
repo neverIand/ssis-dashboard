@@ -26,7 +26,7 @@ ELSE
 -- Look up each page row's messages by key. Without LOOP JOIN a merge join could scan internal.event_messages from
 -- its first row once per page row, so the cost followed the catalog's whole message volume; loops rule out that
 -- shape but not every scan. The pre-created table lets the next statement reuse its plan. See
--- docs/API_ACCEPTANCE.md, event-count SQL study.
+-- docs/ACCEPTANCE.md, event-count SQL study.
 CREATE TABLE #history_counts (execution_id bigint NOT NULL PRIMARY KEY, warning_count bigint, error_count bigint);
 INSERT INTO #history_counts (execution_id, warning_count, error_count)
 SELECT p.execution_id,

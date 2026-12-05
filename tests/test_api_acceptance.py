@@ -67,7 +67,7 @@ class APIAcceptanceTests(unittest.TestCase):
     def test_acceptance_inventory_matches_openapi_schemas_and_documented_routes(self):
         # The change stream is not JSON and has its own acceptance (tests/test_stream.py, P5.2/P5.3 receipts).
         self.assertEqual(set(OPERATIONS) | {'/api/v1/changes'}, set(self.contract.spec['paths']))
-        document = (Path(__file__).resolve().parents[1]/'docs/API_ACCEPTANCE.md').read_text(encoding='utf-8')
+        document = (Path(__file__).resolve().parents[1]/'docs/ACCEPTANCE.md').read_text(encoding='utf-8')
         for path, (schema, _) in OPERATIONS.items():
             with self.subTest(path=path):
                 self.assertIn('`GET '+path+'`', document)

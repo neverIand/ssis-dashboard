@@ -51,7 +51,7 @@ ORDER BY e.execution_id ASC;
 -- Look up each page row's messages by key. Without LOOP JOIN a merge join scanned internal.event_messages from its
 -- first row once per page row, so the cost followed the catalog's whole message volume; loops rule out that shape
 -- but not every scan. The plan is now reused instead of recompiled (warm local requests compiled nothing), and the
--- pre-created table lets the next statement reuse its plan too. See docs/API_ACCEPTANCE.md, event-count SQL study.
+-- pre-created table lets the next statement reuse its plan too. See docs/ACCEPTANCE.md, event-count SQL study.
 CREATE TABLE #page_counts (execution_id bigint NOT NULL PRIMARY KEY, warning_count bigint, error_count bigint);
 INSERT INTO #page_counts (execution_id, warning_count, error_count)
 SELECT p.execution_id,

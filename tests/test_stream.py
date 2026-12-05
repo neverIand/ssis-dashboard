@@ -491,7 +491,7 @@ class _Attached:
 
 
 class WritePathTests(unittest.TestCase):
-    """Plan item 3's development-server write path: StreamingRequestHandler, its writer and its reader."""
+    """The development-server write path (docs/ARCHITECTURE.md): StreamingRequestHandler, its writer and its reader."""
 
     def writer(self, steps, *, idle=0.0):
         clock = Clock()
