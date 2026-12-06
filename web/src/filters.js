@@ -243,6 +243,11 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
     });
     listen(panel, 'toggle', position);
   }
+  // Done hides Status declaratively after this handler. A picker restored after a chart click would otherwise
+  // return focus to the chart point, or leave it there when Done itself never took focus (F003).
+  listen(get('[data-status-done]'), 'click', () => {
+    if (opened?.key === 'status') opened.trigger.focus({ preventScroll: true });
+  });
   listen(packageName, 'focus', () => packageName.select?.());
   listen(document, 'pointerdown', event => {
     if (opened?.key === 'status') {

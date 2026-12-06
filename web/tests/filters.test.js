@@ -460,7 +460,7 @@ test('a timeline drill with an open Status draft commits status and bucket range
 });
 
 test('a single timeline click keeps the Status draft visible and cancellable or committable (F001)', t => {
-  for (const finish of ['Escape', 'Done', 'outside focus']) {
+  for (const finish of ['Escape', 'Done', 'focused Done', 'outside focus']) {
     const dom = setup(t); dom.open('status');
     const status = dom.get('#status'), panel = dom.get('[data-filter-panel="status"]');
     status.children[1].checked = true; status.dispatchEvent(new Event('change'));
@@ -484,12 +484,15 @@ test('a single timeline click keeps the Status draft visible and cancellable or 
       assert.equal(dom.window.location.search, '');
       assert.equal(status.children[1].checked, false);
     } else {
-      if (finish === 'Done') dom.click('[data-status-done]');
+      if (finish === 'focused Done') dom.get('[data-status-done]').focus();
+      if (finish.endsWith('Done')) dom.click('[data-status-done]');
       else dom.document.dispatchEvent(eventAt('focusin', bar));
       assert.equal(dom.applied.length, 2);
       assert.deepEqual(dom.applied.at(-1).status, [1]);
       assert.equal(dom.window.location.searchParams.get('status'), '1');
     }
+    // F003: Done, focused or not, returns focus to the Status trigger, not to the chart point.
+    assert.equal(dom.document.activeElement, finish === 'outside focus' ? bar : dom.get('[data-open-filter="status"]'), finish);
     assert.equal(panel.matches(':popover-open'), false);
     assert.equal(dom.get('[data-filter-notice]').textContent, '');
     dom.select({ limit: 100 });
