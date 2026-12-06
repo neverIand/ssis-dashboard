@@ -1,6 +1,6 @@
 # Implementation progress
 
-Updated 4 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) owns scope and priorities; [architecture](ARCHITECTURE.md) owns design. This file owns current status, open work, user decisions and acceptance gates. Completed work keeps one index line; its full record is in Git: through 4 December 2026 at `718fb00` (`git show 718fb00:docs/PROGRESS.md`), through 1 December at `42ace55`, through 15 November at `6180174`, through 25 October at `864ec53`, and before the 17 October consolidation at `36b48f8`.
+Updated 6 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) owns scope and priorities; [architecture](ARCHITECTURE.md) owns design. This file owns current status, open work, user decisions and acceptance gates. Completed work keeps one index line; its full record is in Git: through 4 December 2026 at `718fb00` (`git show 718fb00:docs/PROGRESS.md`), through 1 December at `42ace55`, through 15 November at `6180174`, through 25 October at `864ec53`, and before the 17 October consolidation at `36b48f8`.
 
 ## Current status
 
@@ -12,7 +12,7 @@ Updated 4 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 | SQL performance | The page-bounded event counts were rewritten and merged on 4 December; the office execution page's p95 fell from 1,364 to 166 ms. Remaining steps are under [next actions](#next-actions). |
 | Environment and hosting | Unavailable-environment acceptance stays parked (18 October instruction); hosting and production streams stay deferred (15 October instruction). Local checks do not close these gates. |
 
-**Latest verification (4 December 2026):** Python 623 tests, including the 32 opt-in native SQL tests against the local SSISDB, at `6488aa5`; Node 802 and the production build at the status-label commit. Packaged gzip-9 initial loads 41,218 (Overview), 45,094 (execution detail) and 37,057 (History) of 65,536 bytes. This is local evidence, not reader, latency or production acceptance.
+**Latest verification (6 December 2026):** build, 802 Node tests, 623 Python tests discovered (32 opt-in native skips), 10 focused native SQL tests and the [local browser follow-ups](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026) at `58ffb60`. The 4 December run at `6488aa5` included all 32 opt-in native SQL tests. Recorded packaged gzip-9 initial loads are 41,218 (Overview), 45,094 (execution detail) and 37,057 (History) of 65,536 bytes. This is local evidence, not reader, latency or production acceptance.
 
 ## Waiting on the user
 
@@ -24,7 +24,7 @@ Updated 4 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 | Full-review leftovers | R-14 at cutover (the native event-kind tuple and two legacy links); R-15/D2 (one estimate SQL shape or four; the review recommends keeping four); R-05/D7 (local SQL Server stability and the plan-eviction hypothesis); Q9 (independence from memory notes); UX D5 (the meaning of a NULL executable result). Records: `.local/reports/reviews/20261109-full-review-claude-opus-5-5/decisions.md`, `.local/reports/reviews/20261110-full-review-claude-fable-5-2/decisions.md`. |
 | Named stream frames | Frames stay anonymous; a comparison of anonymous and named frames comes later. Authorization expiry waits for the hosting policy. |
 | Chart library (J5/L3) | On hold: a lightweight library with interactive legends. Axis design and selecting narrow bars on long ranges remain open. A candidate that needs a lazy chunk also needs its load/failure state and previous-build asset retention. |
-| Accessibility batch (K8, N-10) | High contrast (tried in the office on 25 November and closed for now), reduced motion, screen-reader checks including the live status line and refresh-progress announcements. N-10 needs a screen reader. |
+| Accessibility batch (K8, N-10) | High contrast was tried in the office on 25 November and closed for now. Reduced motion and the forced-colors row marker passed local Chrome emulation. Screen-reader checks including the live status line and refresh-progress announcements remain open. |
 | `.local` leftovers | Five Codex scratch folders this account cannot read, `npm-cache/`, the root `.venv`, the empty `collab-access/` and the stale `design-system-gallery` launch entry (the user, 2 December: later). |
 
 ## Next actions
@@ -32,12 +32,12 @@ Updated 4 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 - [ ] **47. SQL performance pass, started 4 December.** The page's warning/error count scanned `internal.event_messages` from its start once per page row, so the page's cost followed the catalog's whole message volume ([study](ACCEPTANCE.md#event-count-sql-study-4-december-2026)). The five page-bounded count statements (ID page, ordered page, calculated sorts' page counts, exact and pattern History) now use a pre-created count table and `OPTION (FORCE ORDER, LOOP JOIN)`, with `RECOMPILE` removed from the three execution statements (`6488aa5`, merged 4 December). Local A/B: every compared page equal; the ID page 3,794 → 77 ms (administrator) and 9,598 → 286 ms (per-grant reader). Office run: the 50-row execution page's p95 1,364 → 166 ms without streams and 1,354 → 167 ms with them, History 113 → 84 ms, ratios 0.993–1.007. Codex gpt-6.2-sol accepted the trial (`.local/reports/reviews/20261204-sql-perf-branch-sol/`); evidence `.local/reports/backend/20261204-sql-perf/branch/`.
 
   Still open:
-  1. **Screen checks** in the office: default and other sorts, continuation pages, exact and multi-package pattern History.
+  1. **Screen checks** in the office: default and other sorts, continuation pages, exact and multi-package pattern History. The corresponding [local browser run](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026) passed on the small administrator catalog.
   2. **Office next page:** the roughly 1 s next page of 50 Overview rows over a roughly 10-month range (office feedback E) is still unmeasured; the 166 ms above covers the first page. Measure that continuation page's SQL reads and compilation before changing anything.
   3. **Plan reuse:** locally, compare a plan compiled on a small catalog with a fresh one as messages grow in steps around the statistics thresholds, for the administrator and the per-grant reader.
   4. **Other paths:** the cohort-wide warning/error sorts (unchanged). Detail counts, 5 December: their cost does not follow the catalog, but a per-grant reader paid the view's permission check once per message (28.5 s for 100,000 messages); `OPTION (FORCE ORDER, LOOP JOIN)` brought that to 3.6 s with equal counts ([record](ACCEPTANCE.md#detail-event-counts-5-december-2026); Codex accepted with changes, applied). Office check: the per-grant and a role-based reader on empty, denied and large executions. Legacy pages are not updated.
   5. **History database time:** the office runs gave History a p95 of 281 ms (9 rows) and 113 ms (13 rows) without streams, and one isolated 350.7 ms read with four streams; the logs name no package, so the runs may have read different packages. In the office, separate connection, driver and fetch time from SQL execution and compilation before changing anything.
-  6. **A second read on page load with live updates:** loads read the execution list and summary twice when the opening or join `resync` arrives during the first read, and once more when a `resync` arrives just after an overdue 30 s read begins. Avoid the extra read without losing a change that lands between the first read and the stream's opening; verify the cost in a browser.
+  6. **A second read on page load with live updates:** Chrome reproduced an extra list/summary cycle when the first `resync` arrived during initial loading and when it arrived just after an overdue return read began ([receipt](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026)). Avoid the extra read while preserving a change between the initial read and stream opening. Verify the joined-tab case and database cost.
 
 - [ ] **46. Phase 5 on the development server (P5.3), 2–4 December.** Scope: the roadmap's Phase 5 row and [the live-update design](ARCHITECTURE.md#live-updates) with its approved budgets; frames stay anonymous; `wsgi.py` never serves the stream. Every part was accepted by Codex gpt-6.2-sol at max effort; reviews are under `.local/reports/reviews/2026120[2-4]-p53*-sol/`.
 
@@ -52,8 +52,8 @@ Updated 4 December 2026. Development base: `dev-next`. [Roadmap](roadmap.md) own
 
   Open: the budget 3 and 4 caps ([waiting on the user](#waiting-on-the-user)). The proxy's idle timeout (budget 6) stays NOT RUN under the hosting hold.
 
-- [ ] **Office step 4:** confirm the current-page change highlight (O10), the live estimate, a status change during a read (N-01) and elapsed time on a later page (R-01) with a running execution ([browser gates](#browser-gates)).
-- [ ] **Browser follow-ups:** popover advisory F003 (Done after a lone timeline click can focus `<body>` instead of the Status trigger). At the wire calendar's extremes, a Tokyo timestamp in local year 10000 can invalidate a valid list response, and an inclusive Tokyo end date of 31 December 9999 is rejected even when its UTC bound fits. Advisory R1-F003 defers `dvh`/`svh` for the 70/50/60/75vh caps until real mobile Safari/Chrome checks with the address bar shown and hidden.
+- [ ] **Office step 4:** confirm the current-page change highlight (O10), the live estimate, a status change during a read (N-01) and elapsed time on a later page (R-01) with a running execution. A local SSIS run advanced elapsed time on page two, showed both estimates, marked the changed row and transferred focus to Refresh when the detail reached Ended. The native O10 check failed: reduced motion suppressed the highlight animation, and its paging and read-count assertions did not run. N-01 passed with a controlled response. O10, the natural race and the office run remain open. [Browser results](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026).
+- [ ] **Browser follow-ups:** F003 reproduced with Done leaving focus on the Timeline SVG group after a single point click. Both Tokyo calendar extremes reproduced in a controlled browser run. Advisory R1-F003 defers `dvh`/`svh` for the 70/50/60/75vh caps until real mobile Safari/Chrome checks with the address bar shown and hidden. [Browser results](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026).
 - [ ] **Source-size follow-ups:** revisit the remaining table/popover CSS and reader/paging/lifecycle candidates when those areas change (C5–C7, J2–J14 and D2 in `.local/reports/frontend/20261117-size-survey/survey-report.md`).
 - [ ] **R-20:** fold into the next change of the affected tests.
 - [ ] **Phase 5 close-out:** remove the numbering of this file and the [completed index](#completed-work), keeping headings and Git history only.
@@ -83,12 +83,12 @@ Office runs (user reports, 16 November – 1 December) covered Windows 10 22H2 a
 
 | Check | Status | Still needed |
 | --- | --- | --- |
-| Hidden-tab return (VIS-01–03) | Overview observed in office; running detail and delay/denial subcases unconfirmed | Real hidden/visible events with no hidden polling, due-time preservation, one cycle on an overdue return. Dispatched events do not count. |
-| Cached-document return (CACHE-01) | Fresh-document return observed; retained path NOT RUN | `pageshow.persisted: true` followed by one reload at page one with the entry's pause. Ordinary Back is insufficient; the shells are served `no-store`. |
-| Corporate/cross-browser (BROWSER-01) | Walkthrough on Windows 10; Windows 11 walkthrough, failure paths and live Firefox/Safari NOT RUN | Record the full Edge version, then finish navigation/selection/paging, keyboard/layout/failure and lifecycle checks. Include Firefox/Safari only where they are used. |
-| Running execution subcases | Unconfirmed | Office step 4 under [next actions](#next-actions). |
-| Large range and reversed rows | NOT RUN | A Last 180 days range on a large catalog (the office 180-day run returned 38 rows); a native row whose end precedes its start, in the browser (none on the local catalog). |
-| Accessibility | Held for the accessibility batch | High contrast, screen readers, reduced motion. |
+| Hidden-tab return (VIS-01–03) | Office Overview observed. Local trusted events passed Overview due-time and running-detail pause checks. Delayed reads and denial passed with controlled responses. | Live-update return in the office and the remaining running-detail delay/return cases. The controlled overdue live-update return reproduced the extra read above. |
+| Cached-document return (CACHE-01) | Fresh-document return observed in the office and locally. Local Back preserved the pause state and detail fragment. Retained path NOT RUN. | `pageshow.persisted: true` followed by one reload at page one with the entry's pause. Chromium reported `no-store` and browsing-instance reasons for fresh returns. |
+| Corporate/cross-browser (BROWSER-01) | Walkthrough on office Windows 10. Local Chrome and Edge layout checks, Firefox navigation and controlled failures passed. | Managed Windows 11 walkthrough, failure paths and lifecycle. Include Safari where used. |
+| Running execution subcases | Native local R-01, estimates, changed-row marker and completion focus observed. N-01 controlled response passed. | Office step 4 and the naturally occurring race. |
+| Large range and reversed rows | Last 180 days passed on 27 local rows. A controlled reversed row rendered both timestamps and an unknown duration. | A large native Last 180 days cohort and a native reversed row. |
+| Accessibility | Office high contrast and local emulated reduced motion/forced colors checked. | Screen-reader status and progress announcements (N-10). |
 | Reader matrix | Incomplete | Populated event/value cases, real policy/visibility changes and independent readers; the SQL identity of the office runs is unrecorded. |
 
 ## Completed work
