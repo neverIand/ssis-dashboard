@@ -351,11 +351,11 @@ The probe found that leaving a page fires `error` just before `pagehide`, and th
 
 At `0044fa6` on connection-local sources of 2,000, 20,000 and 100,000 executions, 30 samples per case:
 
-- Polls (budget 3): idle polls read no execution rows; every sample under 100 ms (slowest 59 ms). The heaviest state (512 tracked IDs plus a full window of new executions) read 1,387 pages at 20,000 but **2,059 at 100,000**, over the 2,000 cap.
-- Seeds (budget 4): 992 pages at 100,000 (slowest 88 ms); with 256 carried gaps **1,504 pages**, over the 1,500 cap. Its slowest sample was 211 ms against the 200 ms target in the first run (which kept only minimum, median and maximum) and 69 ms in the follow-up, where all 30 samples stayed under 200 ms.
+- Polls (budget 3): idle polls read no execution rows; every sample under 100 ms (slowest 59 ms). The heaviest state (512 tracked IDs plus a full window of new executions) read 1,387 pages at 20,000 and 2,059 at 100,000.
+- Seeds (budget 4): 992 pages at 100,000 (slowest 88 ms); with 256 carried gaps 1,504 pages. Its slowest sample was 211 ms against the 200 ms target in the first run (which kept only minimum, median and maximum) and 69 ms in the follow-up, where all 30 samples stayed under 200 ms.
 - Soak: 30 minutes against the local SSISDB, one seed (80 ms) and 359 polls without error (p95 20.8 ms).
 
-The caps are the user's decision. NOT RUN: a busy or 100,000-execution real catalog, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`.
+Both worst cases exceeded the first page caps (2,000 and 1,500) but not the time targets; on 7 December the user raised the caps to 2,200 and 1,600 and kept the time targets. NOT RUN: a busy or 100,000-execution real catalog, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`.
 
 ### P5.3c stream budgets: 3 December 2026
 

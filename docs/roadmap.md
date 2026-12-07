@@ -34,7 +34,7 @@ Local work may continue under both holds, but they do not turn unobserved condit
 | 2 — Stage C API | Read-only operations, typed SQL/JSON, bounded pages, access/redaction, workload and resource acceptance | Complete locally; reader and environment gates open |
 | 3 — first native screen | Overview, filters, list, navigation, in-place refresh | Complete locally; real browser lifecycle gates open |
 | 4 — parity | Detail, sections, charts, keyboard/responsive behaviour, supported URL mapping | Complete locally; environment acceptance open |
-| 5 — live updates (current) | SSE to Overview, detail and History with recovery and polling fallback, on the development server | Implemented and measured; budget 3/4 caps await the user |
+| 5 — live updates (current) | SSE to Overview, detail and History with recovery and polling fallback, on the development server | Complete on the development server; production streams stay under the hosting hold |
 | Alpha | Formally entered when Phase 5 is complete; the entry checklist is the user's decision | — |
 | 6 — tree view | Scope decided by the user first; must respect observation and paging limits rather than infer missing relationships | — |
 | 7 — cutover | Prebuilt install, resolved parity/load/host gates, bookmark decisions, rollback rehearsal, explicit homepage switch, then removal of the legacy UI | — |
@@ -44,7 +44,7 @@ Alpha does not change the homepage, retire legacy pages, lift the hosting hold o
 ## Next
 
 1. **SQL performance pass:** finish the remaining steps in [progress](PROGRESS.md#next-actions). The measurement target stays a 50-row execution page p95 below 1 s on the test network; list pages are capped at 200 rows, and calculated sorts are measured separately.
-2. **Phase 5 close-out:** the budget 3/4 decision, then remove the task numbering from progress.
+2. **Phase 5 close-out:** remove the task numbering from progress.
 3. **Alpha:** bump the version to 0.7.0 alpha, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
 
 ## Later

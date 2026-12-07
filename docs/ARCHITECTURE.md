@@ -170,8 +170,8 @@ Approved by the user on 2 December 2026; measured on the development server ([re
 | --- | --- | --- |
 | 1 | Detector poll interval | 5 s |
 | 2 | Change-to-frame latency | ≤ interval + 1 s at p95 (6 s) |
-| 3 | Detector poll cost | Idle: no execution rows. Busy: ≤ 2,000 logical reads (`#ops` and `#det`) and ≤ 100 ms SQL per poll page |
-| 4 | Detector seed | Only when the rules call for one; ≤ 1,500 logical reads (`#ops` and `#det`; table variables not counted) and ≤ 200 ms at 100,000 executions |
+| 3 | Detector poll cost | Idle: no execution rows. Busy: ≤ 2,200 logical reads (`#ops` and `#det`) and ≤ 100 ms SQL per poll page |
+| 4 | Detector seed | Only when the rules call for one; ≤ 1,600 logical reads (`#ops` and `#det`; table variables not counted) and ≤ 200 ms at 100,000 executions |
 | 5 | Freshness bound | 3 poll intervals (15 s) |
 | 6 | Heartbeat | 15 s; no idle disconnects on the chosen server and proxy |
 | 7 | Stream lifetime | 300 s, ending with `retry` |
