@@ -1,14 +1,8 @@
-# Running on Azure? If True will display the "Fork Me On GitHub" banner
-AZURE = False
-
 # Enable or disable Flask debug mode
 DEBUG = False
 
 # Application timing/error events; Python logger levels apply process-wide.
 LOG_LEVEL = 'INFO'
-
-# Google Analytics Code to monitor dashboard usage
-GOOGLE_ANALYTICS = None
 
 # Connection string to SSISDB
 CONNECTION_STRING = {
@@ -67,5 +61,11 @@ API_CURSOR_SECRET_KEY = None
 # Time range to display. Data will be shown from AS_OF_DATE - HOUR_SPAN value to AS_OF_DATE.
 HOUR_SPAN = 24
 
-# How many of the past executions should we show on the dashboard?
-EXECUTION_COUNT=1000
+# Legacy pages only: the native pages and the API ignore these settings, and the legacy pages get no further
+# updates.
+# Show the legacy "Fork Me On GitHub" banner (originally for Azure hosting).
+AZURE = False
+# Google Analytics code for legacy page usage, or None.
+GOOGLE_ANALYTICS = None
+# How many recent executions the legacy lists show; API pages use their own 50/200 limits.
+EXECUTION_COUNT = 1000

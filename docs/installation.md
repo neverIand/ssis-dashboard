@@ -65,7 +65,6 @@ Set `CONNECTION_STRING['main']` to the approved SSISDB connection using an insta
 | `DISPLAY_TIMEZONE` | `Europe/London` | Loadable IANA zone for API buckets and offset-free fixed dates; Python looks in its zone search path first (`PYTHONTZPATH`, empty by default on Windows) and then in the pinned `tzdata` package, which a default Windows environment therefore relies on. The browser formats times with its own zone data, so the two can disagree for a zone whose rules changed between their releases |
 | `AS_OF_DATE` | `NOW` | Default API upper creation bound; a fixed date/time must resolve to one instant |
 | `HOUR_SPAN` | `24` | Default elapsed-hour window for the API and legacy pages; a positive integer no larger than `API_MAX_RANGE_HOURS`. Subtracted from `AS_OF_DATE` resolved to UTC, or from the current UTC time for `NOW`, it must not reach before `0001-01-01T00:00:00Z`; startup checks this |
-| `EXECUTION_COUNT` | `1000` | Legacy list limit; API pages use their own 50/200 limits |
 | `DB_LOGIN_TIMEOUT_SECONDS` / `DB_QUERY_TIMEOUT_SECONDS` | `10` / `30` | Positive 32-bit integer driver limits; not an overall HTTP deadline |
 | `API_MAX_RANGE_HOURS` | `744` | Maximum API creation-window span (project setting, not an SSIS limit; SSISDB keeps history for its `RETENTION_WINDOW`, 365 days by default). Raise it, for example to 4392 (about 6 months) or 8784 (a year), for longer ranges. An integer from 1 to 87,649,416 (the wire calendar, 0001–9999) |
 | `API_MAX_TIMELINE_BUCKETS` | `1000` | Allowed range 1–1000 |
@@ -81,6 +80,14 @@ Set `CONNECTION_STRING['main']` to the approved SSISDB connection using an insta
 | `CHANGE_STREAM_MAX_STREAMS` / `_LIFETIME_SECONDS` / `_HEARTBEAT_SECONDS` | `4` / `300` / `15` | Streams per process (1–64; more get 503 `stream_capacity`), stream lifetime (10–3600 s) and heartbeat (1–29 s, shorter than the lifetime and the 30 s progress deadline) |
 | `API_CURSOR_SECRET_KEY` | `None` | Paging-cursor signing secret, at least 32 bytes; keep it private like the connection string. `None` uses a random key per process, so cursors fail across workers and after restart |
 | `LOG_LEVEL` | `INFO` | Safe request/query events; validated Python logger level |
+
+Legacy pages only (the native pages and the API ignore these, and the legacy pages get no further updates):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `EXECUTION_COUNT` | `1000` | How many recent executions the legacy lists show; API pages use their own 50/200 limits |
+| `AZURE` | `False` | Show the legacy "Fork Me On GitHub" banner |
+| `GOOGLE_ANALYTICS` | `None` | Google Analytics code for legacy page usage |
 
 API capability settings require actual booleans. Sensitive values are always redacted. With `API_EVENTS_ENABLED = False` the native execution page cannot show event messages; its event counts and an "Error messages in legacy view" link then open the legacy event lists instead. These API flags do not change legacy page access. The 14 Stage C GET operations plus the separate operational server-label GET are implemented; [the contract](API_CONTRACT.md) defines their selectors, paging and response semantics. Browser identity/proxy headers do not grant access or change SQL identity.
 
