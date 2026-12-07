@@ -536,8 +536,10 @@ tbody tr:hover { background: var(--sd-subtle); }
 
 .detail-heading { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .detail-heading h1 { white-space: pre-wrap; }
-.detail-breadcrumb { margin: 0 0 0.3rem; color: var(--sd-secondary); font-size: var(--sd-font-xs); }
-.detail-breadcrumb ol { display: flex; flex-wrap: wrap; gap: 0.2667rem 0.5333rem; list-style: none; margin: 0; padding: 0; }
+/* A return to History leads the row, set off from the execution's own path by a rule. */
+.detail-breadcrumb { display: flex; align-items: baseline; gap: 0.5333rem; margin: 0 0 0.3rem; color: var(--sd-secondary); font-size: var(--sd-font-xs); }
+.detail-breadcrumb > a { flex-shrink: 0; padding-right: 0.5333rem; border-right: 1px solid var(--sd-secondary); }
+.detail-breadcrumb ol { display: flex; flex: 1; flex-wrap: wrap; gap: 0.2667rem 0.5333rem; min-width: 0; list-style: none; margin: 0; padding: 0; }
 .detail-breadcrumb li { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-breadcrumb li + li::before { content: '/'; margin-right: 0.5333rem; }
 .detail-tabs { grid-column: 1 / -1; min-width: 0; }

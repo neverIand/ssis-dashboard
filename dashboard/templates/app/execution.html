@@ -4,10 +4,9 @@
 {% block screen %}execution{% endblock %}
 {% block navigation %}<a href="{{ app_config.execution_base }}{{ app_config.execution_id }}" data-legacy-detail-link>Legacy detail</a>{% endblock %}
 {% block content %}
-<a data-history-return hidden>Back to History</a>
         <div class="page-heading detail-page-heading">
             <div class="detail-heading">
-                <nav class="detail-breadcrumb" aria-label="Execution context"><ol><li><a href="{{ app_config.app_base }}" data-overview-link>Overview</a></li><li hidden><a data-detail-breadcrumb="folder"></a></li><li hidden><a data-detail-breadcrumb="project"></a></li></ol></nav>
+                <nav class="detail-breadcrumb" aria-label="Execution context"><a data-history-return hidden aria-label="Back to History" title="Back to History"><span aria-hidden="true">← </span>History</a><ol><li><a href="{{ app_config.app_base }}" data-overview-link>Overview</a></li><li hidden><a data-detail-breadcrumb="folder"></a></li><li hidden><a data-detail-breadcrumb="project"></a></li></ol></nav>
                 <div class="detail-title"><h1 data-detail-field="package">Execution {{ app_config.execution_id }}</h1><span data-detail-id hidden>#{{ app_config.execution_id }}</span><span class="status-badge" data-detail-field="status" hidden></span>{{ tip('entry-package-tip', 'About entry package', 'Entry package: the package used to start this execution. Recorded package calls appear in their own tab.') }}</div>
             </div>
             <div class="section-actions">

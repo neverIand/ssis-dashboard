@@ -111,7 +111,7 @@ This page explains the behaviour of the native screens at `/app/` that the scree
 - **Suggestions.** In Exact mode the fields suggest catalog names that contain the typed text, in any letter case, five at a time. **Search more** reads further through the catalog when the names read so far hold no more matches. Project names need the folder, and package names need the folder and project. Packages come from the project's current deployed version. LIKE mode has no suggestions.
 - **Estimates.** Each row's estimate uses only that exact package's earlier visible successes.
 - **Chart.** It plots the loaded page in creation order, whatever the table's order. Dashed marks are estimates, a circle is an actual zero, and a missing duration has no mark. Active elapsed time is never plotted as a duration.
-- **Back to History.** It returns from a linked execution to the same selection at page one.
+- **← History.** An execution opened from History shows it at the start of the breadcrumb row; it returns to the same selection at page one.
 
 ## Links from the legacy dashboard
 
