@@ -63,15 +63,21 @@ def detector(fake, clock=None, **kwargs):
 class DetectorTests(unittest.TestCase):
     def test_disabled_by_default_and_attached_but_not_started_when_enabled(self):
         self.assertNotIn('change_detector', create_app({}).extensions)
-        app = create_app({'CHANGE_DETECTION_ENABLED': True})
+        app = create_app({'LIVE_UPDATES_ENABLED': True})
         self.assertIsInstance(app.extensions['change_detector'], Detector)
         self.assertFalse(app.extensions['change_detector'].running)
 
+    def test_the_replaced_flags_fail_at_startup_naming_the_new_one(self):
+        for replaced in ({'CHANGE_DETECTION_ENABLED': True}, {'CHANGE_STREAM_ENABLED': False},
+                         {'CHANGE_DETECTION_ENABLED': True, 'CHANGE_STREAM_ENABLED': True}):
+            with self.subTest(replaced=replaced), self.assertRaisesRegex(ValueError, 'replaced by LIVE_UPDATES_ENABLED'):
+                create_app(replaced)
+
     def test_configuration_is_validated_and_gap_windows_cover_the_interval(self):
-        for bad in ({'CHANGE_DETECTION_ENABLED': 1}, {'CHANGE_DETECTION_INTERVAL_SECONDS': 0},
+        for bad in ({'LIVE_UPDATES_ENABLED': 1}, {'CHANGE_DETECTION_INTERVAL_SECONDS': 0},
                     {'CHANGE_DETECTION_INTERVAL_SECONDS': 301}, {'CHANGE_DETECTION_INTERVAL_SECONDS': 1.5}):
             with self.assertRaises(ValueError):
-                validate_config({'CHANGE_DETECTION_ENABLED': False, 'CHANGE_DETECTION_INTERVAL_SECONDS': 5, **bad})
+                validate_config({'LIVE_UPDATES_ENABLED': False, 'CHANGE_DETECTION_INTERVAL_SECONDS': 5, **bad})
         self.assertEqual([default_limits(i).gap_seconds for i in (1, 5, 30, 120, 300)], [60, 60, 90, 360, 900])
         with self.assertRaises(ValueError):
             Detector(CONFIG, interval=60, limits=Limits(gap_seconds=60))
@@ -351,7 +357,7 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(d.stop(timeout=5))
 
     def test_the_reloader_watcher_process_never_starts_a_duplicate(self):
-        app = create_app({'CHANGE_DETECTION_ENABLED': True})
+        app = create_app({'LIVE_UPDATES_ENABLED': True})
         d = app.extensions['change_detector']
         d._read_seed, d._read_poll = Fake().read_seed, Fake().read_poll
         self.assertIsNone(start_for_process(app, reloader=True, environ={}))
@@ -513,7 +519,7 @@ class RunserverTests(unittest.TestCase):
         import os
         from unittest import mock
         import runserver
-        app = create_app({'CHANGE_DETECTION_ENABLED': True, 'DEBUG': app_debug})
+        app = create_app({'LIVE_UPDATES_ENABLED': True, 'DEBUG': app_debug})
         d = app.extensions['change_detector']
         d._read_seed, d._read_poll = Fake().read_seed, Fake().read_poll
         calls, exits = [], []

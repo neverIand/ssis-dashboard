@@ -151,10 +151,13 @@ export function mountHistoryScreen(root) {
           view.render(state, state.busy, true);
           const generatedAt = state.page?.meta.generated_at;
           const refreshState = refreshStatus(state.poll);
-          // A retained page after a failed refresh keeps the error in the title too.
+          // A retained page after a failed refresh keeps the error in the title too. A new scope's first read keeps
+          // the label too, so the state does not blink out and back while its rows load.
           if (state.page) {
             dotStatus(status, refreshState, [observationTitle(display, generatedAt), errorLabel(state.error),
               refreshState.detail]);
+          } else if (state.phase === 'loading') {
+            dotStatus(status, refreshState, ['Loading history', refreshState.detail]);
           } else if (state.error) {
             inlineStatus(status, '⚠ History unavailable', [errorLabel(state.error), refreshState.detail].join(' · '));
           } else inlineStatus(status, '');

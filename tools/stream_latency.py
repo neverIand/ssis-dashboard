@@ -53,8 +53,8 @@ SETTLE = 15                         # seconds to reach a block's connection coun
 TOKEN_HEADER = 'X-Stream-Latency-Run'
 TOKEN_ENV = 'STREAM_LATENCY_TOKEN'
 # The budgets' settings, whatever the configuration says; streams outlive any block, so none ends inside one.
-SERVER_SETTINGS = {'CHANGE_DETECTION_ENABLED': True, 'CHANGE_DETECTION_INTERVAL_SECONDS': 5,
-                   'CHANGE_STREAM_ENABLED': True, 'CHANGE_STREAM_MAX_STREAMS': STREAMS,
+SERVER_SETTINGS = {'LIVE_UPDATES_ENABLED': True, 'CHANGE_DETECTION_INTERVAL_SECONDS': 5,
+                   'CHANGE_STREAM_MAX_STREAMS': STREAMS,
                    'CHANGE_STREAM_HEARTBEAT_SECONDS': 15, 'CHANGE_STREAM_LIFETIME_SECONDS': 3600,
                    'TRUSTED_HOSTS': ['127.0.0.1'], 'LOG_LEVEL': 'INFO', 'DEBUG': False}
 # The server log keeps only these fields, in the order the server wrote the events.

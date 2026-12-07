@@ -1,15 +1,22 @@
 """
-This script runs the ssis-dashboard-next application using a development server.
+This script runs the ssis-dashboard-next application using a development server, on 127.0.0.1:5000 unless
+SERVER_HOST or SERVER_PORT says otherwise. It is the only entry point that serves live updates.
 """
 
 import atexit
 from os import environ
 
-from flask.helpers import get_debug_flag
+from flask.cli import load_dotenv
+from flask.helpers import get_debug_flag, get_load_dotenv
 
 from dashboard import create_app
 from dashboard.detector import start_for_process
 from dashboard.stream import StreamingRequestHandler, enable_stream
+
+# As `flask run` does: with python-dotenv installed, .env and .flaskenv can set DASHBOARD_CONFIG, FLASK_DEBUG and the
+# server address before the app is created; variables already set are kept, and FLASK_SKIP_DOTENV turns this off.
+if get_load_dotenv():
+    load_dotenv()
 
 app = create_app()
 
@@ -22,9 +29,9 @@ def serve(app, env=environ, run=None, register_exit=atexit.register):
     """
     host = env.get('SERVER_HOST', '127.0.0.1')
     try:
-        port = int(env.get('SERVER_PORT', '5555'))
+        port = int(env.get('SERVER_PORT', '5000'))
     except ValueError:
-        port = 5555
+        port = 5000
     debug = get_debug_flag() if 'FLASK_DEBUG' in env else app.debug
     # The change stream is served only from this development entry point, whose request handler owns its
     # write path (progress deadline, teardown); other requests are handled as before.

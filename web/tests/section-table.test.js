@@ -86,12 +86,23 @@ for (const focusMode of ['moved', 'removed']) test(`shared table preserves the $
   assert.equal(run.document.activeElement, run.scroll);
 });
 
-test('shared status preserves error request IDs, stale wording, observation titles and bounded empty rows', t => {
+test('shared status names a failure briefly over shown rows, in full without them, and keeps request IDs', t => {
   const run = mount(t), status = run.get('events-status');
   run.view.render(state([{ id: '1' }], { stale: true,
     error: { message: 'Unavailable.', requestId: 'req-1' } }), false, true);
-  assert.equal(status.textContent, 'Unavailable. Request ID: req-1 Previous row page shown. Page 1 · 1 rows');
+  assert.equal(status.textContent, '⚠ Request failed. Previous row page shown. Page 1 · 1 rows');
   assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Unavailable. Request ID: req-1');
+  assert.equal(status.dataset.error, undefined, 'the brief text keeps one line');
+  run.view.render(state([], { page: null, phase: 'error', error: { message: 'Unavailable.', requestId: 'req-2' } }),
+    false, true);
+  assert.equal(status.textContent, 'Unavailable. Request ID: req-2');
+  assert.equal(status.dataset.error, '', 'the full error wraps, so its request ID stays selectable');
+  run.view.render(state([], { error: { message: 'Unavailable.', requestId: 'req-3' } }), false, true);
+  assert.equal(status.textContent.startsWith('Unavailable. Request ID: req-3'), true, 'a page with no rows: in full');
+  assert.equal(status.dataset.error, '');
+  run.view.render(state([{ id: '1' }], { error: { message: 'Unavailable.', requestId: 'req-4' } }), false, true);
+  assert.equal(status.textContent, '⚠ Request failed. Page 1 · 1 rows', 'rows shown, not stale: brief');
+  assert.equal(status.dataset.error, undefined);
   run.view.render(state([], { page: null, phase: 'loading' }), true, true);
   assert.equal(status.textContent, 'Loading rows…');
   assert.equal(status.title, '');

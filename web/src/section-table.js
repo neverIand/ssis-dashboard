@@ -111,13 +111,16 @@ export function mountSectionTable(root, { metadata, actions }, {
           status.title = panel.hidden ? ''
             : [observationTitle(display, page?.meta.generated_at), errorText].filter(Boolean).join(' · ');
           const info = page ? view.pageInfo(page, state) : '';
-          status.textContent = panel.hidden ? '' : error
-            ? `${errorText}${state.stale ? ` ${view.previousPage} ` : ' '}${info}`
+          // With rows still shown, a failure is named briefly; its message and request ID are in the title.
+          const rows = page?.data.length > 0;
+          status.textContent = panel.hidden ? '' : error && rows
+            ? `⚠ Request failed. ${state.stale ? `${view.previousPage} ` : ''}${info}`
+            : error ? `${errorText} ${info}`.trim()
             : retrying && busy && state.query === retryQuery ? `Retrying… ${state.stale ? `${view.previousPage} ` : ''}${info}`.trim()
             : state.stale ? info : state.phase === 'loading' ? view.loading : info;
           if (!busy || state.query !== retryQuery) retrying = false;
-          // Errors wrap instead of truncating, so the request ID stays readable and selectable.
-          if (error && !panel.hidden) status.dataset.error = ''; else delete status.dataset.error;
+          // A full error wraps instead of truncating, so the request ID stays readable and selectable.
+          if (error && !rows && !panel.hidden) status.dataset.error = ''; else delete status.dataset.error;
           view.afterStatus?.();
           if (panel.hidden && panelFocused && permitted) toggle.focus({ preventScroll: true });
           else if (focused === retry && retry.hidden) (toggle.hidden ? scroll : toggle).focus({ preventScroll: true });

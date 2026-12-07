@@ -8,7 +8,7 @@ increasing sequence numbers. Subscribers hold an opaque cursor, `<generation>:<s
 generation is random per detector instance; they read the events after it, or are told to resync
 when it is from another instance or has been trimmed. Health (running, stopping, seeded, complete
 and the time of the last poll since the latest seed) is published with the log under the same lock,
-so a stream sees it together with the cursor (P5.2a). Disabled by default.
+so a stream sees it together with the cursor (P5.2a). Off unless LIVE_UPDATES_ENABLED.
 """
 
 from collections import deque
@@ -265,9 +265,18 @@ class Detector:
                 'sequence': self._sequence, 'failures': self._failures}
 
 
+# Replaced by LIVE_UPDATES_ENABLED; a configuration that still sets one fails at startup rather than leaving
+# live updates silently off.
+REPLACED_SETTINGS = ('CHANGE_DETECTION_ENABLED', 'CHANGE_STREAM_ENABLED')
+
+
 def validate_config(config):
-    if type(config['CHANGE_DETECTION_ENABLED']) is not bool:
-        raise ValueError('CHANGE_DETECTION_ENABLED must be a Boolean.')
+    replaced = [name for name in REPLACED_SETTINGS if name in config]
+    if replaced:
+        raise ValueError(f"{' and '.join(replaced)} {'was' if len(replaced) == 1 else 'were'} replaced by "
+                         'LIVE_UPDATES_ENABLED; set that instead.')
+    if type(config['LIVE_UPDATES_ENABLED']) is not bool:
+        raise ValueError('LIVE_UPDATES_ENABLED must be a Boolean.')
     interval = config['CHANGE_DETECTION_INTERVAL_SECONDS']
     if type(interval) is not int or not 1 <= interval <= 300:
         raise ValueError('CHANGE_DETECTION_INTERVAL_SECONDS must be an integer from 1 to 300.')
@@ -276,7 +285,7 @@ def validate_config(config):
 def attach(app):
     """Create (not start) the application's detector when enabled. One per application."""
     validate_config(app.config)
-    if app.config['CHANGE_DETECTION_ENABLED']:
+    if app.config['LIVE_UPDATES_ENABLED']:
         app.extensions['change_detector'] = Detector(app.config, app=app)
 
 

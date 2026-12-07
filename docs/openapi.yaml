@@ -492,7 +492,7 @@ paths:
       operationId: getChanges
       summary: Change notifications as Server-Sent Events (development server only)
       description: P5.3. Served only when /meta reports capabilities.change_stream (the development entry point with
-        CHANGE_STREAM_ENABLED); otherwise, and always under a WSGI host, an ordinary 404. A Host outside
+        LIVE_UPDATES_ENABLED); otherwise, and always under a WSGI host, an ordinary 404. A Host outside
         TRUSTED_HOSTS gets 400 before routing, and methods other than GET, HEAD and OPTIONS get 405 with Allow. For
         those three, in this order, a peer other than loopback gets 404, a present Sec-Fetch-Site other than same-origin
         gets 403, and any query parameter gets 400. HEAD and OPTIONS take no stream slot and read nothing from the
@@ -703,8 +703,8 @@ components:
             runs; History estimates are unaffected.
         change_stream:
           type: boolean
-          description: True only where this process serves GET /api/v1/changes (CHANGE_STREAM_ENABLED, which requires
-            CHANGE_DETECTION_ENABLED, on the development entry point). When false the client polls and never opens or
+          description: True only where this process serves GET /api/v1/changes (LIVE_UPDATES_ENABLED on the
+            development entry point). When false the client polls and never opens or
             probes a stream.
       allOf:
       - if:

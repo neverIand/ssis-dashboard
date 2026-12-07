@@ -163,6 +163,10 @@ main {
 /* A startup or error status takes its own line below the navigation. */
 .header-content:has(.connection-state > [data-app-status]:not([hidden])) .connection-state, :root[data-browser-unsupported] .connection-state { flex-basis: 100%; }
 .header-meta:not(:has(> p:not([hidden]))) { display: none; }
+/* With nothing to show, the connection state leaves the row, so its gap does not push the header tools left of the
+   page's right edge (the Pause button below). Its children are already hidden; noscript renders only without script,
+   when the startup status stays shown. */
+:root:not([data-browser-unsupported]) .connection-state:not(:has(> :not([hidden], noscript))) { display: none; }
 .header-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.8rem; min-width: 0; margin-left: auto; }
 .header-meta .server-label { color: var(--sd-text); }
 
@@ -183,14 +187,19 @@ main {
 
 .section-actions .refresh-status { margin: 0; }
 
-.page-heading { display: grid; grid-template-columns: minmax(0, 1fr) 27rem; align-items: start; }
+/* Breadcrumbs take the full width; the title shares the next row with the refresh state and its buttons. Wide
+   screens reserve 27rem for them, so a longer state does not reflow the title; the title keeps the width of its
+   longest word (a package name wraps anywhere), and a long state (an error before any data) ends in an ellipsis. */
+.page-heading { display: grid; grid-template-columns: minmax(min-content, 1fr) auto; align-items: start; row-gap: 0; }
+.page-heading > :is(.scope-heading, .detail-heading) { display: contents; }
+.page-heading > * > :is(.scope-path, .detail-breadcrumb) { grid-column: 1 / -1; }
+.page-heading:has(> :is(.scope-heading, .detail-heading)) > .section-actions { grid-row: 2; grid-column: 2; }
 .page-heading > .section-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 2.2rem 2.2rem;
   gap: 0.4rem;
   width: 27rem;
   max-width: 100%;
-  flex: 0 0 27rem;
 }
 /* Execution page: an ended run has no Pause button. */
 .page-heading > .section-actions:has(> [data-detail-poll-toggle][hidden]) { grid-template-columns: minmax(0, 1fr) 2.2rem; }
@@ -203,11 +212,11 @@ main {
   color: var(--sd-secondary);
 }
 .page-heading > .section-actions > .refresh-status { margin: 0; line-height: 2.2rem; text-align: right; }
-/* A refresh state (P5.3e) is a dot and a word: green when live, amber while waiting, red when stopped, otherwise grey.
-   Beside the Refresh button it is a label of the button's height, tinted like a status badge; loading and error text
-   before any data stays plain. */
+/* A refresh state (P5.3e) is a dot and a word: green when live or polling as configured, amber while waiting or after
+   a fallback to polling, red when stopped, otherwise grey. Beside the Refresh button it is a label of the button's
+   height, tinted like a status badge; loading and error text before any data stays plain. */
 .refresh-status[data-tone] { --sd-tone: var(--sd-status-other); --sd-tone-soft: var(--sd-status-other-soft); }
-.refresh-status[data-tone="live"] { --sd-tone: var(--sd-success); --sd-tone-soft: var(--sd-success-soft); }
+.refresh-status[data-tone="live"], .refresh-status[data-tone="polling"] { --sd-tone: var(--sd-success); --sd-tone-soft: var(--sd-success-soft); }
 .refresh-status[data-tone="waiting"] { --sd-tone: var(--sd-warning); --sd-tone-soft: var(--sd-warning-soft); }
 .refresh-status[data-tone="stopped"] { --sd-tone: var(--sd-error); --sd-tone-soft: var(--sd-error-soft); }
 .page-heading > .section-actions > .refresh-status[data-tone] {
@@ -541,7 +550,8 @@ tbody tr:hover { background: var(--sd-subtle); }
 [data-events-table] tr[data-severity="warning"] { background: var(--sd-warning-soft); }
 [data-events-table] tr[data-severity="error"] .event-name { color: var(--sd-error); font-weight: 600; }
 [data-events-table] tr[data-severity="warning"] .event-name { color: var(--sd-warning); font-weight: 600; }
-.detail-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; }
+/* The title wraps anywhere, so beside a long state (an error before any data) it keeps at least 6rem. */
+.detail-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; min-inline-size: 6rem; }
 /* The ID and status badge sit on the heading's baseline, below its line-box centre; the tip follows them. */
 .detail-title .info-tip { align-self: center; translate: 0 0.36rem; }
 .detail-title h1 { min-width: 0; overflow-wrap: anywhere; }
@@ -829,13 +839,17 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
   }
   /* Number above label in every card, so 4-5 digit counts never collide or wrap unevenly. */
   .summary-card { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
-  .page-heading { grid-template-columns: minmax(0, 1fr); }
   .table-toolbar, .toolbar-filters, .filter-bar { flex-wrap: wrap; }
   .toolbar-meta { flex-basis: 12rem; }
-  .page-heading > .section-actions { margin-left: auto; }
+  /* The refresh state keeps the title row, at its own width. */
+  .page-heading > .section-actions { width: auto; }
 }
 /* Phones. */
 @media (width <= 31.3333rem) {
+  /* A 320 px phone fits the title word and the longest ordinary state, Reconnecting, beside Refresh and Pause. */
+  .page-heading { column-gap: 0.8rem; }
+  .page-heading h1 { font-size: 1.4286rem; }
+  .page-heading > .section-actions > .refresh-status[data-tone] { padding-inline: 0.5rem; }
   .date-fields { grid-template-columns: minmax(0, 1fr); }
   .filter-inline { width: 100%; }
   .filter-inline > span { width: 3.5rem; flex-shrink: 0; }

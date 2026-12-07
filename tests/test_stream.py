@@ -219,7 +219,7 @@ class FrameTableTests(unittest.TestCase):
 
 
 def stream_app(enable=True, **config):
-    app = create_app({'CHANGE_DETECTION_ENABLED': True, 'CHANGE_STREAM_ENABLED': True, **config})
+    app = create_app({'LIVE_UPDATES_ENABLED': True, **config})
     fake = Fake({1: (2, None)})
     d = app.extensions['change_detector']
     d._read_seed, d._read_poll = fake.read_seed, fake.read_poll
@@ -252,10 +252,10 @@ class EndpointTests(unittest.TestCase):
         self.assertFalse(enable_stream(create_app({})), 'the flag is off')
         app, _ = stream_app()
         self.assertFalse(enable_stream(app), 'once per application')
-        base = {'CHANGE_DETECTION_ENABLED': True, 'CHANGE_STREAM_ENABLED': True, 'CHANGE_STREAM_NAMES_IDS': False,
+        base = {'CHANGE_STREAM_NAMES_IDS': False,
                 'CHANGE_STREAM_MAX_STREAMS': 4, 'CHANGE_STREAM_LIFETIME_SECONDS': 300, 'CHANGE_STREAM_HEARTBEAT_SECONDS': 15}
         validate_config(base)
-        for bad in ({'CHANGE_DETECTION_ENABLED': False}, {'CHANGE_STREAM_ENABLED': 1}, {'CHANGE_STREAM_NAMES_IDS': 'no'},
+        for bad in ({'CHANGE_STREAM_NAMES_IDS': 'no'},
                     {'CHANGE_STREAM_MAX_STREAMS': 0}, {'CHANGE_STREAM_MAX_STREAMS': 65},
                     {'CHANGE_STREAM_LIFETIME_SECONDS': 9}, {'CHANGE_STREAM_HEARTBEAT_SECONDS': 300},
                     {'CHANGE_STREAM_HEARTBEAT_SECONDS': 1.5}):
@@ -266,7 +266,7 @@ class EndpointTests(unittest.TestCase):
         import runserver
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
-                app = create_app({'CHANGE_DETECTION_ENABLED': enabled, 'CHANGE_STREAM_ENABLED': enabled})
+                app = create_app({'LIVE_UPDATES_ENABLED': enabled})
                 d = app.extensions.get('change_detector')
                 if d is not None:
                     d._read_seed, d._read_poll = Fake().read_seed, Fake().read_poll
@@ -276,6 +276,16 @@ class EndpointTests(unittest.TestCase):
                 if detector is not None:
                     self.assertTrue(detector.stop(timeout=5))
                 self.assertEqual(calls[0].get('request_handler'), stream.StreamingRequestHandler if enabled else None)
+
+    def test_runserver_listens_on_loopback_port_5000_unless_the_environment_says_otherwise(self):
+        import runserver
+        app = create_app({})
+        for env, address in (({}, ('127.0.0.1', 5000)), ({'SERVER_PORT': '5050'}, ('127.0.0.1', 5050)),
+                             ({'SERVER_HOST': 'localhost', 'SERVER_PORT': 'x'}, ('localhost', 5000))):
+            with self.subTest(env=env):
+                calls = []
+                runserver.serve(app, env=env, run=lambda *a, **k: calls.append(a), register_exit=lambda f: None)
+                self.assertEqual(calls[0], address)
 
     def test_meta_reports_the_stream_only_where_it_is_served(self):
         def flag(app):
@@ -539,7 +549,7 @@ class WritePathTests(unittest.TestCase):
         self.assertEqual(inner.read.call_count, 1)
 
     def test_the_heartbeat_must_be_shorter_than_the_progress_deadline(self):
-        base = {'CHANGE_DETECTION_ENABLED': True, 'CHANGE_STREAM_ENABLED': True, 'CHANGE_STREAM_NAMES_IDS': False,
+        base = {'CHANGE_STREAM_NAMES_IDS': False,
                 'CHANGE_STREAM_MAX_STREAMS': 4, 'CHANGE_STREAM_LIFETIME_SECONDS': 300, 'CHANGE_STREAM_HEARTBEAT_SECONDS': 29}
         validate_config(base)
         with self.assertRaisesRegex(ValueError, 'HEARTBEAT'):

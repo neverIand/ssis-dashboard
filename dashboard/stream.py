@@ -1,6 +1,6 @@
 """Change stream: GET /api/v1/changes as Server-Sent Events, notification-only (Phase 5, P5.3).
 
-Development server only, loopback peers only, off by default (CHANGE_STREAM_ENABLED). A stream holds a
+Development server only, loopback peers only, off by default (LIVE_UPDATES_ENABLED). A stream holds a
 thread but never a database connection: it waits on the detector's condition and picks one frame per
 read by the frame table of the stream design (docs/ARCHITECTURE.md, Live updates).
 StreamingRequestHandler, which runserver.py passes to app.run, owns an accepted stream's write path.
@@ -42,17 +42,14 @@ _SETTINGS = {  # name: (lowest, highest)
 
 
 def validate_config(config):
-    for name in ('CHANGE_STREAM_ENABLED', 'CHANGE_STREAM_NAMES_IDS'):
-        if type(config[name]) is not bool:
-            raise ValueError(f'{name} must be a Boolean.')
+    if type(config['CHANGE_STREAM_NAMES_IDS']) is not bool:
+        raise ValueError('CHANGE_STREAM_NAMES_IDS must be a Boolean.')
     for name, (low, high) in _SETTINGS.items():
         value = config[name]
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f'{name} must be an integer from {low} to {high}.')
     if config['CHANGE_STREAM_HEARTBEAT_SECONDS'] >= config['CHANGE_STREAM_LIFETIME_SECONDS']:
         raise ValueError('CHANGE_STREAM_HEARTBEAT_SECONDS must be shorter than the stream lifetime.')
-    if config['CHANGE_STREAM_ENABLED'] and not config['CHANGE_DETECTION_ENABLED']:
-        raise ValueError('CHANGE_STREAM_ENABLED requires CHANGE_DETECTION_ENABLED.')
 
 
 class Slots:
@@ -464,9 +461,9 @@ def register_stream(app):
 
 
 def enable_stream(app):
-    """Add /api/v1/changes when CHANGE_STREAM_ENABLED. Only the development entry point (runserver.py),
+    """Add /api/v1/changes when LIVE_UPDATES_ENABLED. Only the development entry point (runserver.py),
     the local harness and tests call this, so a WSGI host such as dashboard/wsgi.py never serves it."""
-    if not app.config['CHANGE_STREAM_ENABLED'] or 'change_stream' in app.extensions:
+    if not app.config['LIVE_UPDATES_ENABLED'] or 'change_stream' in app.extensions:
         return False
     # The route first: /meta reports the stream from this extension, so a refused registration leaves no flag.
     app.add_url_rule('/api/v1/changes', 'api.changes', changes, methods=['GET'], merge_slashes=False)

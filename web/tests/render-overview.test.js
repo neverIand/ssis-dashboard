@@ -23,6 +23,47 @@ const summary = () => ({ ...envelope({ total: 3, by_status: [{ code: 1, name: 'c
   { code: 2, name: 'running', count: 3 }, { code: 4, name: 'failed', count: 0 }, { code: 7, name: 'succeeded', count: 0 }] }),
   meta: { ...envelope().meta, from, to, status_scope: 'all' } });
 
+test('a failed refresh over a retained page with no rows states the error in full', async t => {
+  const dom = overviewDOM();
+  let fail = false;
+  const view = mountOverview(dom.root, { metadata: settings, appBase: '/app/', api: {
+    async get(resource) {
+      if (resource !== 'executions') return summary();
+      if (fail) throw new ApiError('network', { requestId });
+      return page([]);
+    },
+  } });
+  t.after(view.dispose);
+  await view.apply(defaultSelection(settings));
+  fail = true;
+  await view.refresh();
+  const status = dom.get('executions-status');
+  assert.match(status.textContent, new RegExp(`^Unable to connect\. Try again\. Request ID: ${requestId}`));
+  assert.equal(status.dataset.error, '');
+});
+
+test('a new selection keeps the refresh state while its first page loads, so the label does not blink', async t => {
+  const dom = overviewDOM(), pending = deferred();
+  let wait = false;
+  const view = mountOverview(dom.root, { metadata: settings, appBase: '/app/', api: {
+    async get(resource) {
+      if (resource !== 'executions') return summary();
+      return wait ? pending.promise : page([item('3')]);
+    },
+  } });
+  t.after(view.dispose);
+  await view.apply(defaultSelection(settings));
+  const status = dom.get('poll-status');
+  assert.deepEqual([status.textContent, status.dataset.tone], ['Polling', 'polling']);
+  wait = true;
+  const applying = view.apply({ ...defaultSelection(settings), folder: 'Other' });
+  assert.deepEqual([status.textContent, status.dataset.tone, status.title],
+    ['Polling', 'polling', 'Loading executions · Live updates off; auto refresh on']);
+  pending.resolve(page([item('4')]));
+  await applying;
+  assert.deepEqual([status.textContent, status.dataset.tone], ['Polling', 'polling']);
+});
+
 test('the cohort tip keeps the loaded window through refresh, updates it and clears it with the page', async t => {
   const dom = overviewDOM(), pending = deferred();
   let current = page([item('3')]), wait = false, denied = false;
@@ -253,7 +294,8 @@ test('transient refresh errors retain and label existing DOM; denial removes it 
 });
 
 for (const resource of ['executions', 'metrics/summary']) {
-  test(`first ${resource} failure has a short header and full inline error`, async t => {
+  // With rows shown (a summary failure) the toolbar names the failure briefly; with none it states it in full.
+  test(`first ${resource} failure has a short header and an inline error`, async t => {
     const dom = overviewDOM(), calls = [];
     const view = mountOverview(dom.root, { metadata: settings, appBase: '/app/', api: {
       async get(name) {
@@ -273,7 +315,13 @@ for (const resource of ['executions', 'metrics/summary']) {
       assert.match(dom.get(key).title, /Unable to connect\. Try again\./);
       assert.doesNotMatch(dom.get(key).title, /Previous (results|counts) shown/);
     }
-    assert.match(dom.get('executions-status').textContent, /Unable to connect\. Try again\./);
+    if (resource === 'executions') {
+      assert.equal(dom.get('executions-status').textContent, `Unable to connect. Try again. Request ID: ${requestId}`);
+      assert.equal(dom.get('executions-status').dataset.error, '', 'the full error wraps, so its request ID is selectable');
+    } else {
+      assert.equal(dom.get('executions-status').textContent, '⚠ Summary unavailable. Page 1 · 1 rows');
+      assert.equal(dom.get('executions-status').dataset.error, undefined);
+    }
     assert.deepEqual(calls, resource === 'executions' ? ['executions'] : ['executions', 'metrics/summary']);
   });
 }

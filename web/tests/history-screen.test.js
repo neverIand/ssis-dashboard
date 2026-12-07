@@ -69,6 +69,18 @@ test('standalone History keeps its refresh state during a pending refresh, with 
 });
 
 // The standalone History page on the detail double: wiring evidence only, no browser, focus or layout claims.
+test('standalone History keeps its refresh state while the first page of a scope loads, so the label does not blink', async t => {
+  const pending = deferred();
+  const dom = screen(t, scoped, { respond: () => pending.promise });
+  await settle();
+  const status = dom.get('history-poll-status');
+  assert.deepEqual([status.textContent, status.dataset.tone, status.title],
+    ['Polling', 'polling', 'Loading history · Live updates off; auto refresh on']);
+  pending.resolve(jsonResponse(historyPage([historyRow('5')]))); await settle();
+  assert.deepEqual([status.textContent, status.dataset.tone, status.title],
+    ['Polling', 'polling', 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on']);
+});
+
 function screen(t, search, { respond = null, hidden = false, state = null, meta = metadata, before = () => {} } = {}) {
   const dom = detailDOM(), extra = new Map(), calls = [], held = [];
   suggestionNodes(Node, dom.document, extra);

@@ -159,6 +159,30 @@ class ApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'entrypoints OK')
 
+    def test_the_launcher_reads_dotenv_before_creating_the_app_as_flask_run_does(self):
+        try:
+            import dotenv  # noqa: F401  (optional, as for flask run)
+        except ImportError:
+            self.skipTest('python-dotenv is not installed')
+        dotenv_config = self.write_config('dotenv.cfg', 'HOUR_SPAN = 85\n')
+        process_config = self.write_config('process.cfg', 'HOUR_SPAN = 86\n')
+        code = ('import os, runserver; '
+                'print(runserver.app.config["HOUR_SPAN"], os.environ.get("DASHBOARD_DOTENV_PROBE"))')
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ('DASHBOARD_CONFIG', 'FLASK_SKIP_DOTENV', 'DASHBOARD_DOTENV_PROBE')}
+        environment['PYTHONPATH'] = str(PROJECT_ROOT)
+        with TemporaryDirectory() as folder:
+            with open(os.path.join(folder, '.env'), 'w', encoding='utf-8') as handle:
+                handle.write(f'DASHBOARD_CONFIG={dotenv_config}\nDASHBOARD_DOTENV_PROBE=read\n')
+            # The file names the configuration before the app is created; with FLASK_SKIP_DOTENV it is not read. The
+            # second run names its own configuration, so neither depends on a config.cfg in the checkout.
+            results = [subprocess.run([sys.executable, '-B', '-c', code], cwd=folder,
+                                      env=dict(environment, **extra), capture_output=True, text=True, timeout=20)
+                       for extra in ({}, {'FLASK_SKIP_DOTENV': '1', 'DASHBOARD_CONFIG': str(process_config)})]
+        for result, expected in zip(results, ('85 read', '86 None')):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), expected)
+
 
 class WSGIEntryTests(unittest.TestCase):
     def test_the_wsgi_module_builds_one_application_and_starts_no_detector(self):
@@ -179,14 +203,14 @@ class WSGIEntryTests(unittest.TestCase):
             "    assert not any(t.name == 'ssis-change-detector' for t in threading.enumerate())\n"
             "    client = wsgi.app.test_client()\n"
             "    assert client.get('/healthz').status_code == 200\n"
-            "    assert wsgi.app.config['CHANGE_STREAM_ENABLED'] is True\n"
+            "    assert wsgi.app.config['LIVE_UPDATES_ENABLED'] is True\n"
             "    assert client.get('/api/v1/changes').status_code == 404, 'a WSGI host never serves the stream'\n"
             "    assert client.get('/api/v1/meta').json['data']['capabilities']['change_stream'] is False\n"
             "print('wsgi-ok')\n")
         with tempfile.TemporaryDirectory() as folder:
             config = os.path.join(folder, 'wsgi-test.cfg')
             with open(config, 'w', encoding='utf-8') as handle:
-                handle.write("CHANGE_DETECTION_ENABLED = True\nCHANGE_STREAM_ENABLED = True\nHOUR_SPAN = 7\n"
+                handle.write("LIVE_UPDATES_ENABLED = True\nHOUR_SPAN = 7\n"
                              "LOG_LEVEL = 'CRITICAL'\n")
             environment = {**os.environ, 'DASHBOARD_CONFIG': config}
             result = subprocess.run([sys.executable, '-B', '-c', script], cwd=os.path.dirname(os.path.dirname(__file__)),

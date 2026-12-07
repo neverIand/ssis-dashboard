@@ -143,7 +143,7 @@ Contract/schema tests run with `python -m unittest discover -s tests -v` after i
 
 ## Change stream
 
-`GET /api/v1/changes` sends change notifications as Server-Sent Events on the development server ([the stream design](ARCHITECTURE.md#live-updates), Phase 5). The loopback prototype serves it, and P5.3c completes the parts marked below. `/meta` reports `capabilities.change_stream` true only where this process serves it: the development entry point `runserver.py` with `CHANGE_STREAM_ENABLED`, which requires `CHANGE_DETECTION_ENABLED`. Otherwise, and always under `dashboard/wsgi.py`, the path is an ordinary 404, and clients poll and never open or probe a stream.
+`GET /api/v1/changes` sends change notifications as Server-Sent Events on the development server ([the stream design](ARCHITECTURE.md#live-updates), Phase 5). The loopback prototype serves it, and P5.3c completes the parts marked below. `/meta` reports `capabilities.change_stream` true only where this process serves it: the development entry point `runserver.py` with `LIVE_UPDATES_ENABLED`. Otherwise, and always under `dashboard/wsgi.py`, the path is an ordinary 404, and clients poll and never open or probe a stream.
 
 **Admission and errors.** As on every route, a Host outside `TRUSTED_HOSTS` gets 400 before routing. Methods other than GET, HEAD and OPTIONS get 405 with `Allow`. For those three, in this order:
 - a peer other than 127.0.0.1 or ::1 gets 404;

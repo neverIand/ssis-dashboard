@@ -81,8 +81,8 @@ def default_window_start(config, fixed_to):
 
 def capabilities():
     result = {key: current_app.config[setting] for key, setting in _CAPABILITIES.items()}
-    # True only where GET /api/v1/changes is actually served: CHANGE_STREAM_ENABLED (which requires
-    # CHANGE_DETECTION_ENABLED) and the development entry point's enable_stream(); dashboard/wsgi.py never serves it.
+    # True only where GET /api/v1/changes is actually served: LIVE_UPDATES_ENABLED and the development entry
+    # point's enable_stream(); dashboard/wsgi.py never serves it.
     result['change_stream'] = 'change_stream' in current_app.extensions
     return result
 

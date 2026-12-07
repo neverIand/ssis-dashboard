@@ -54,17 +54,18 @@ function fakeFactory() {
 test('the refresh state names the stream state, with its reason in the detail', () => {
   const at = (mode, stream, failures = 0) => refreshStatus({ mode, failures, stream });
   assert.deepEqual(at('scheduled', { phase: 'live', covered: true }),
-    { word: 'Live', tone: 'live', detail: 'Live updates on' });
+    { word: 'Live', tone: 'live', detail: 'Live' });
   assert.deepEqual(at('scheduled', { phase: 'live', covered: false }),
     { word: 'Connecting', tone: 'waiting', detail: 'Live updates connecting' });
   assert.deepEqual(at('updating', { phase: 'reconnecting', covered: true }),
     { word: 'Reconnecting', tone: 'waiting', detail: 'Live updates connecting' });
-  assert.deepEqual(at('scheduled', { phase: 'polling', reason: 'stale', stopped: false }), { word: 'Polling', tone: 'idle',
-    detail: 'Change detection is stale; refreshing on a timer, trying live updates again later' });
+  assert.deepEqual(at('scheduled', { phase: 'polling', reason: 'stale', stopped: false }), { word: 'Polling', tone: 'waiting',
+    detail: 'Change detection is starting or stale; refreshing on a timer, trying live updates again later' });
   assert.deepEqual(at('scheduled', { phase: 'polling', reason: 'forbidden', stopped: true }),
-    { word: 'Polling', tone: 'idle', detail: 'Live updates are not permitted; refreshing on a timer' });
+    { word: 'Polling', tone: 'waiting', detail: 'Live updates are not permitted; refreshing on a timer' });
   assert.deepEqual(at('scheduled', { phase: 'polling', reason: 'unsupported', stopped: true }),
-    { word: 'Polling', tone: 'idle', detail: 'Live updates need HTTPS or localhost; refreshing on a timer' });
+    { word: 'Polling', tone: 'waiting', detail: 'Live updates need HTTPS or localhost and a browser with Web Locks and '
+      + 'BroadcastChannel; refreshing on a timer' });
   assert.deepEqual(at('scheduled', { phase: 'polling', reason: 'timeout', stopped: false }, 1),
     { word: 'Retrying', tone: 'waiting', detail: 'Refresh failed; retry scheduled' }, 'a failed refresh comes first');
   for (const mode of ['paused', 'hidden', 'blocked']) {
@@ -73,7 +74,8 @@ test('the refresh state names the stream state, with its reason in the detail', 
   }
   for (const stream of [null, undefined, { phase: 'off', reason: 'disabled' }, { phase: 'hidden' }]) {
     assert.equal(streamStatus(stream), null);
-    assert.equal(at('scheduled', stream).word, 'Polling', 'without a stream to show, Polling');
+    assert.deepEqual([at('scheduled', stream).word, at('scheduled', stream).tone], ['Polling', 'polling'],
+      'without a stream to show, Polling in green');
   }
 });
 
@@ -123,7 +125,7 @@ test('overview: a frame refreshes the page, and its status line says Live once a
   await view.apply(defaultSelection(settings));
   assert.equal(dom.get('poll-status').textContent, 'Live');
   assert.equal(dom.get('poll-status').dataset.tone, 'live');
-  assert.match(dom.get('poll-status').title, /^Observed .* · Live updates on$/);
+  assert.match(dom.get('poll-status').title, /^Observed .* · Live$/);
   factory.made[0].deliver({ type: 'changes', ids: null });
   t.mock.timers.tick(0);
   await flush();
@@ -160,13 +162,13 @@ test('detail: a frame for its execution refreshes it while running, and its stat
   assert.equal(reads, before + 1);
 });
 
-test('the dot takes its tone: green when live, amber while waiting, red when stopped, grey otherwise', async () => {
+test('the dot takes its tone: green when live or polling, amber while waiting, red when stopped, grey otherwise', async () => {
   const sheet = await loadStylesheet();
   await expectStyle(assert, sheet, '.refresh-status[data-tone]::before', 'border-radius', '50%');
   await expectStyle(assert, sheet, '.refresh-status[data-tone]::before', 'background', 'var(--sd-tone)');
   await expectStyle(assert, sheet, '.refresh-status[data-tone]', '--sd-tone', 'var(--sd-status-other)');
   await expectStyle(assert, sheet, '.refresh-status[data-tone]', '--sd-tone-soft', 'var(--sd-status-other-soft)');
-  for (const [tone, color] of [['live', 'success'], ['waiting', 'warning'], ['stopped', 'error']]) {
+  for (const [tone, color] of [['live', 'success'], ['polling', 'success'], ['waiting', 'warning'], ['stopped', 'error']]) {
     await expectStyle(assert, sheet, `.refresh-status[data-tone="${tone}"]`, '--sd-tone', `var(--sd-${color})`);
     await expectStyle(assert, sheet, `.refresh-status[data-tone="${tone}"]`, '--sd-tone-soft', `var(--sd-${color}-soft)`);
   }
@@ -184,6 +186,37 @@ test('beside the Refresh button the state is a label of the button height, tinte
   // An ended execution has no Pause button: the label keeps the first column, Refresh the second.
   await expectStyle(assert, sheet, '.page-heading > .section-actions:has(> [data-detail-poll-toggle][hidden])',
     'grid-template-columns', 'minmax(0, 1fr) 2.2rem');
+});
+
+test('the refresh state and its buttons share the title row at every width, below full-width breadcrumbs', async () => {
+  const sheet = await loadStylesheet();
+  const actions = '.page-heading > .section-actions';
+  for (const width of [375, 800, 1000, 1400]) {
+    // The title keeps its longest word, so a long state (an error before any data) cannot overlap it, while a phone
+    // still fits the longest ordinary state word (Reconnecting) beside Refresh and Pause (measured in Chrome at 320 px).
+    await expectStyle(assert, sheet, '.page-heading', 'grid-template-columns', 'minmax(min-content, 1fr) auto', { width });
+    const phone = width <= 501, label = '.page-heading > .section-actions > .refresh-status[data-tone]';
+    if (phone) await expectStyle(assert, sheet, '.page-heading', 'column-gap', '0.8rem', { width });
+    else await expectStyle(assert, sheet, '.page-heading', 'gap', '0.8rem 1.6rem', { width });
+    if (phone) await expectStyle(assert, sheet, '.page-heading h1', 'font-size', '1.4286rem', { width });
+    else assert.equal(await sheet.get('.page-heading h1', 'font-size', { width }), undefined, 'the shared h1 size');
+    await expectStyle(assert, sheet, label, 'padding-inline', phone ? '0.5rem' : '0.6667rem', { width });
+    await expectStyle(assert, sheet, '.detail-title', 'min-inline-size', '6rem', { width });
+    await expectStyle(assert, sheet, '.page-heading > :is(.scope-heading, .detail-heading)', 'display', 'contents',
+      { width });
+    await expectStyle(assert, sheet, '.page-heading > * > :is(.scope-path, .detail-breadcrumb)', 'grid-column', '1 / -1',
+      { width });
+    await expectStyle(assert, sheet, '.page-heading:has(> :is(.scope-heading, .detail-heading)) > .section-actions',
+      'grid-area', '2 / 2', { width });
+    // Wide screens reserve the state's width so a longer state does not reflow the title; narrower ones fit it.
+    await expectStyle(assert, sheet, actions, 'width', width > 1066 ? '27rem' : 'auto', { width });
+  }
+});
+
+test('an empty connection state leaves the header row, so the theme choice lines up with Pause', async () => {
+  const sheet = await loadStylesheet();
+  await expectStyle(assert, sheet,
+    ':root:not([data-browser-unsupported]) .connection-state:not(:has(> :not([hidden], noscript)))', 'display', 'none');
 });
 
 // The detail screen from an enabled /meta: one stream, a frame for a running execution, and disposal.

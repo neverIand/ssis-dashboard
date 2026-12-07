@@ -30,7 +30,7 @@ npm --prefix web run build
 Put the SSISDB connection in a `config.cfg` file in the repository root ([configure](docs/installation.md#configure)), then run:
 
 ```powershell
-python -m flask --app dashboard:create_app run --host=127.0.0.1
+python runserver.py
 ```
 
 Open http://127.0.0.1:5000/app/ for the new dashboard or http://127.0.0.1:5000/ for the legacy one.

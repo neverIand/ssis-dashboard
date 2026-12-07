@@ -257,21 +257,27 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     const previousCounts = state.summaryStale ? 'Previous counts shown.' : '';
     const pageTime = page ? display.timestamp(page.meta.generated_at) : '';
     const observed = pageTime ? `Observed ${pageTime}` : '';
+    const failed = error ? `${state.errorPart ?? 'Executions'} unavailable` : '';
     listStatus.title = [observed, error, previousCounts].filter(Boolean).join(' · ');
-    listStatus.textContent = error
-      ? [error, previousResults, previousCounts, pageDetails].filter(Boolean).join(' ')
+    // With rows still shown, a failure is named briefly and its message and request ID are in the title; with none,
+    // it is stated in full and wraps, so the request ID can be selected.
+    const rows = page?.data.length > 0;
+    listStatus.textContent = error && rows
+      ? [`⚠ ${failed}.`, previousResults, previousCounts, pageDetails].filter(Boolean).join(' ')
+      : error ? [error, previousCounts, pageDetails].filter(Boolean).join(' ')
       : state.pageStale ? pageDetails
       : state.phase === 'loading-list' ? 'Loading executions…' : pageDetails || 'No selection';
-    const stale = state.pageStale || state.summaryStale;
+    if (error && !rows) listStatus.dataset.error = ''; else delete listStatus.dataset.error;
     const countsTime = state.summaryStale && state.summary ? display.timestamp(state.summary.meta.generated_at) : '';
-    const failed = error ? `${state.errorPart ?? 'Executions'} unavailable` : '';
     const chartError = state.timeline.open && state.timeline.error ? errorLabel(state.timeline.error) : '';
     const details = [observed, countsTime && countsTime !== pageTime ? `Counts observed ${countsTime}` : '',
-      failed, error, chartError && 'Timeline unavailable', chartError, previousResults, stale ? 'Previous counts shown.' : ''];
+      failed, error, chartError && 'Timeline unavailable', chartError, previousResults, previousCounts];
     const refreshState = refreshStatus(state.poll);
     // With a page shown, a dot and the refresh state; the times, what failed and the state's detail are in the title.
+    // While a new selection's first page loads the state stays too, so the label does not blink out and back.
     if (page) dotStatus(pollStatus, refreshState, [...details, refreshState.detail]);
-    else inlineStatus(pollStatus, failed ? `⚠ ${failed}` : state.selection ? 'Loading executions…' : 'No selection',
+    else if (state.selection && !failed) dotStatus(pollStatus, refreshState, ['Loading executions', refreshState.detail]);
+    else inlineStatus(pollStatus, failed ? `⚠ ${failed}` : 'No selection',
       [...details, state.selection ? refreshState.detail : ''].filter(Boolean).join(' · '));
     tipWindow.textContent = page
       ? ` Window: ${display.timestamp(page.meta.from)} → ${display.timestamp(page.meta.to)} (end exclusive).` : '';
