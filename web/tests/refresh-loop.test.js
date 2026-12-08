@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createApi } from '../src/api.js';
 import { createRefreshLoop } from '../src/refresh-loop.js';
+import { envelope, jsonResponse } from './fixtures.js';
 
 // A fake owner. A full read takes its mark when it starts from idle and completes it when it succeeds; a partial read
 // (a summary retry, a section) takes none.
@@ -23,7 +25,9 @@ function setup(t, options = {}) {
     mark = null;
     return loop.update({ busy: false, eligible: true, ...changes });
   };
-  return { loop, start, partial, finish, refresh, get calls() { return calls; } };
+  // A response of the full read in flight.
+  const observe = response => loop.observe(mark, response);
+  return { loop, start, partial, finish, refresh, observe, get calls() { return calls; } };
 }
 
 test('one poll waits at least 30 seconds after completion and never overlaps slow work', t => {
@@ -715,4 +719,125 @@ test('by default the loop reads performance.now(), not the wall clock', t => {
     if (descriptor) Object.defineProperty(performance, 'now', descriptor);
     else delete performance.now;
   }
+});
+
+// A response whose data reflects the change log at `cursor` (X-Change-Cursor), or one without a position.
+const RUN = '0123456789abcdef', OTHER = 'fedcba9876543210';
+function positioned(cursor) {
+  const api = createApi('/api/', { origin: 'https://example.test',
+    fetchImpl: async () => jsonResponse(envelope(), { headers: cursor ? { 'X-Change-Cursor': cursor } : {} }) });
+  return api.get('executions');
+}
+const frame = (sequence, token = 'c.1/0/1', run = RUN) => ({ type: 'resync', reason: 'subscribe', cursor: `${run}:${sequence}`,
+  token });
+
+test('an opening resync during the first read is served by it when its responses reflect the resync position', async t => {
+  const [five, six] = await Promise.all([positioned(`${RUN}:5`), positioned(`${RUN}:6`)]);
+  for (const order of [[five, six], [six, five]]) {
+    await t.test(order[0] === five ? 'older response first' : 'older response last', async t => {
+      const run = live(t);
+      run.stream.phase = 'connecting';     // the first read begins before the stream is live: no token
+      run.start();
+      order.forEach(run.observe);          // the oldest position among the read's responses counts
+      run.stream.phase = 'live';
+      run.loop.request(frame(5));
+      run.finish({ active: false });
+      t.mock.timers.tick(0);
+      assert.equal(run.calls, 0, 'no second read');
+      assert.deepEqual(run.stream.confirmed, ['c.1/0/1'], "the frame's token confirms coverage");
+      assert.equal(run.loop.snapshot().nextAt, 300000, 'the calibration interval applies');
+    });
+  }
+});
+
+test('a frame past the read position, or a read without one, still brings exactly one more read', async t => {
+  const cases = [
+    [[`${RUN}:5`], [frame(6)]],                                 // the detector saw a change after the read's position
+    [[`${RUN}:5`, `${RUN}:6`], [frame(6)]],                     // the oldest response counts, in either order
+    [[`${RUN}:6`, `${RUN}:5`], [frame(6)]],
+    [[`${RUN}:5`, null], [frame(5)]],                           // a response without a position
+    [[`${RUN}:5`, `${OTHER}:9`], [frame(5)]],                   // responses from two detector runs
+    [[`${OTHER}:9`], [frame(5)]],                               // a frame from another run
+    [[`${RUN}:5`], [{ type: 'resync', token: 'c.1/0/1' }, frame(5)]],   // an earlier frame without a position
+    [[`${RUN}:5`], [frame(3, 'c.1/0/1', OTHER), frame(5)]],             // an earlier frame from another run
+  ];
+  for (const [cursors, frames] of cases) {
+    await t.test(`${cursors.join(' ')} / ${frames.map(value => value.cursor ?? 'none').join(' ')}`, async t => {
+      const responses = await Promise.all(cursors.map(positioned));
+      const run = live(t);
+      run.start();
+      responses.forEach(run.observe);
+      frames.forEach(value => run.loop.request(value));
+      run.finish();
+      t.mock.timers.tick(0);
+      assert.equal(run.calls, 1);
+      run.finish();
+      t.mock.timers.tick(0);
+      assert.equal(run.calls, 1);
+    });
+  }
+});
+
+test('a frame that the last full read already reflects asks for no read; a later one does at once', async t => {
+  const [five, seven] = await Promise.all([positioned(`${RUN}:5`), positioned(`${RUN}:7`)]);
+  const run = live(t);
+  run.stream.phase = 'connecting';
+  run.start();
+  run.observe(five);
+  run.finish({ active: false });
+  assert.deepEqual(run.stream.confirmed, [], 'no token yet');
+  t.mock.timers.tick(1000);
+  run.stream.phase = 'live';               // the opening resync (or a join) arrives after the first read
+  run.loop.request(frame(5));
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 0);
+  assert.deepEqual(run.stream.confirmed, ['c.1/0/1']);
+  assert.equal(run.stream.covered, true);
+  assert.equal(run.loop.snapshot().nextAt, 300000, 'the calibration counts from that read');
+  run.loop.request(frame(7));
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'a change after the read');
+  run.observe(seven);
+  run.finish({ active: false });
+  run.loop.request(frame(7));
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'the new read reflects it');
+  run.loop.reset();                        // a new scope: the last read no longer describes the page
+  run.loop.update({ busy: false, eligible: true, active: false });
+  run.loop.request(frame(7));
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 2);
+});
+
+test('the last read serves no frame once another full read has begun or a read has failed', async t => {
+  const [five] = await Promise.all([positioned(`${RUN}:5`)]);
+  for (const [name, interrupt] of [
+    ['a full read in flight', run => run.refresh()],
+    ['a failed partial read', run => { run.partial(); run.finish({ partial: true, failed: true }); }],
+  ]) {
+    await t.test(name, async t => {
+      const run = live(t);
+      run.start();
+      run.observe(five);
+      run.finish({ active: false });
+      run.stream.current = 'c.1/0/2';       // the stream joins again after that read: its token cannot confirm
+      run.stream.covered = false;
+      interrupt(run);
+      const confirmed = run.stream.confirmed.length;
+      run.loop.request(frame(5, 'c.1/0/2'));
+      assert.equal(run.stream.confirmed.length, confirmed, 'not served by the earlier read');
+      assert.equal(run.stream.covered, false);
+    });
+  }
+});
+
+test('a frame dropped from the pending list leaves a hole that no position bridges', async t => {
+  const [nine] = await Promise.all([positioned(`${RUN}:99`)]);
+  const run = live(t);
+  run.start();
+  run.observe(nine);
+  for (let sequence = 1; sequence <= 65; sequence += 1) run.loop.request(frame(sequence));
+  run.finish();
+  t.mock.timers.tick(0);
+  assert.equal(run.calls, 1, 'the 65th frame waits for a read begun after it');
 });

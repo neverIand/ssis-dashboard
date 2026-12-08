@@ -52,6 +52,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
       }
       if (disposed || current !== generation) return;
       if (timedOut) throw new ApiError('timeout');
+      loop.observe(cycle, response);
       const page = readHistoryPage(response, null, query, metadata, display);
       if (path[target] && (page.meta.as_of !== cohort?.as_of || page.meta.upper_id !== cohort?.upper_id)) {
         throw new ApiError('invalid_response', { requestId: page.meta.request_id });
@@ -87,7 +88,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
     latest() { if (!active) { path = [null]; index = 0; cohort = null; return run(0, true); } },
     setVisible: loop.setVisible,
     // A frame from the change stream asks for a refresh; any frame it delivers may change this page.
-    request: () => loop.request(),
+    request: frame => loop.request(frame),
     streamChanged: () => loop.streamChanged(),
     togglePolling: () => loop.togglePaused(),
     clear() {

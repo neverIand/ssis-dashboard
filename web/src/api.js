@@ -1,4 +1,7 @@
 const requestIdPattern = /^[a-f0-9]{32}$/;
+const changeCursorPattern = /^[0-9a-f]{16}:[0-9]{1,18}$/;
+// The change-log position each response reflects (X-Change-Cursor), kept beside its payload.
+const changeCursors = new WeakMap();
 const problemCodes = new Set([
   'invalid_input', 'invalid_cursor', 'cursor_expired', 'unauthenticated', 'forbidden',
   'not_found', 'method_not_allowed', 'internal_error', 'database_unavailable', 'database_timeout', 'database_configuration',
@@ -35,6 +38,9 @@ export class ApiError extends Error {
 export function safeRequestId(value) {
   return typeof value === 'string' && requestIdPattern.test(value) ? value : null;
 }
+
+// With live updates, the change-log position a response's data reflects: every change-stream frame at or before it.
+export const changeCursor = payload => changeCursors.get(payload) ?? null;
 
 export const badResponse = (response) => new ApiError('invalid_response', { requestId: response?.meta?.request_id });
 export const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -91,6 +97,8 @@ export function createApi(apiBase, { origin = globalThis.location?.origin, fetch
             || typeof payload.meta.generated_at !== 'string' || requestId !== payload.meta.request_id) {
           throw new ApiError('invalid_response', { status: response.status, requestId });
         }
+        const cursor = response.headers.get('X-Change-Cursor');
+        if (cursor !== null && changeCursorPattern.test(cursor)) changeCursors.set(payload, cursor);
         return payload;
       } catch (error) {
         if (signal?.aborted || error?.name === 'AbortError') throw cancelled();

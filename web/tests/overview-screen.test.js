@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { mountOverviewScreen } from '../src/overview-screen.js';
 import { filtersDOM } from './filters-dom.js';
-import { envelope, jsonResponse, trackStorageWrites, wireTime } from './fixtures.js';
+import { deferred, envelope, jsonResponse as fixtureResponse, trackStorageWrites, wireTime } from './fixtures.js';
 import { Node, overviewDOM } from './overview-dom.js';
 import { overviewPage, timelineFrom, timelineMetadata, timelinePage, timelineSummary, timelineTo } from './timeline-fixture.js';
 import { streamEnvironment } from './stream-environment.js';
@@ -39,10 +39,18 @@ function screenDOM(search = '') {
     statuses: () => filters.get('#status').children };
 }
 
-function serve(t, { paged = false, meta = metadata } = {}) {
+// `position`: the X-Change-Cursor of the list, counts and timeline (live updates), or a function of the resource;
+// `hold`: a promise the first list waits for.
+function serve(t, { paged = false, meta = metadata, position = null, hold = null } = {}) {
   const calls = [];
+  let resource;
+  const jsonResponse = payload => {
+    const value = typeof position === 'function' ? position(resource) : position;
+    return fixtureResponse(payload, { headers: value ? { 'X-Change-Cursor': value } : {} });
+  };
   t.mock.method(globalThis, 'fetch', async url => {
-    const resource = url.pathname.replace('/dashboard/api/v1/', ''), params = Object.fromEntries(url.searchParams);
+    resource = url.pathname.replace('/dashboard/api/v1/', '');
+    const params = Object.fromEntries(url.searchParams);
     calls.push({ resource, params });
     if (resource === 'meta') return jsonResponse(envelope(meta));
     if (resource === 'server') return jsonResponse(envelope({ server_name: 'Server' }));
@@ -51,6 +59,10 @@ function serve(t, { paged = false, meta = metadata } = {}) {
         has_more: false, next_cursor: null } });
     const bounds = { from: params.from ?? timelineFrom, to: params.to ?? timelineTo };
     if (resource === 'executions') {
+      if (hold && calls.filter(call => call.resource === 'executions').length === 1) {
+        await hold;
+        resource = 'executions';
+      }
       const hasMore = paged && !params.cursor;
       return jsonResponse(overviewPage({ ...bounds, sort: params.sort ?? 'execution_id',
         direction: params.direction ?? 'desc', limit: Number(params.limit ?? 50),
@@ -232,6 +244,121 @@ test('disposing the screen stops both sides', async t => {
   await settle();
   assert.equal(api.calls.length, reads);
   assert.equal(dom.window.location.search, '');
+});
+
+// The opening resync during the first list (office receipt, 6 December): one list and one summary when that read
+// already reflects the resync's position, two when the catalog changed after the read's SQL began.
+// A relative preset fixes its window's end in the page before the server takes its position, so its read serves no
+// frame by position.
+for (const [search, position, lists] of [['', '0123456789abcdef:1', 1], ['', '0123456789abcdef:0', 2],
+  ['?created=24h', '0123456789abcdef:1', 2]]) {
+  test(`an opening resync during the first list${search && ` of ${search}`} at ${position.split(':')[1]} makes ${lists} list read(s)`, async t => {
+    const dom = screenDOM(search), live = streamEnvironment(dom.window, dom.list.document), gate = deferred();
+    const api = serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+      position, hold: gate.promise });
+    const screen = mountOverviewScreen(dom.root);
+    t.after(screen.dispose);
+    const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+    await wait();
+    assert.equal(api.lists().length, 1, 'the first list is under way');
+    live.resync();                         // its position is 0123456789abcdef:1
+    gate.resolve();
+    await wait();
+    await wait();
+    assert.equal(api.lists().length, lists);
+    assert.equal(api.calls.filter(call => call.resource === 'metrics/summary').length, lists);
+    assert.equal(dom.list.get('poll-status').textContent, 'Live');
+    live.changes(2);                       // a later change still refreshes
+    await wait();
+    assert.equal(api.lists().length, lists + 1);
+  });
+}
+
+// Every response of a full read counts: one without a position, or from another detector run, leaves the read none.
+for (const [name, position, open] of [
+  ['counts without a position', resource => resource === 'metrics/summary' ? null : '0123456789abcdef:1', false],
+  ['counts from another run', resource => resource === 'metrics/summary' ? 'fedcba9876543210:9' : '0123456789abcdef:1', false],
+  ['a timeline without a position', resource => resource === 'metrics/timeline' ? null : '0123456789abcdef:1', true],
+]) {
+  test(`a resync after a full read with ${name} brings exactly one read`, async t => {
+    const dom = screenDOM(), live = streamEnvironment(dom.window, dom.list.document);
+    const api = serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } }, position });
+    const screen = mountOverviewScreen(dom.root);
+    t.after(screen.dispose);
+    const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+    await wait();
+    if (open) {
+      dom.list.get('timeline-toggle').dispatchEvent(new Event('click'));
+      await wait();
+      dom.list.get('overview-refresh').dispatchEvent(new Event('click'));   // a full read with the timeline open
+      await wait();
+      assert.equal(api.calls.filter(call => call.resource === 'metrics/timeline').length, 2);
+    }
+    const lists = api.lists().length;
+    live.resync();
+    await wait();
+    assert.equal(api.lists().length, lists + 1);
+    await wait();
+    assert.equal(api.lists().length, lists + 1);
+  });
+}
+
+// Page one again after Previous keeps the bounds page two was read with; an open-ended window's end is then old, an
+// explicit end is not.
+for (const [name, search, extra] of [['the default window', '', 1], ['a start without an end', `?from=${timelineFrom}`, 1],
+  ['an explicit end', `?from=${timelineFrom}&to=${timelineTo}`, 0]]) test(`with ${name}, page one after Previous reads again for a reflected frame ${extra} time(s); a later page never`, async t => {
+  const dom = screenDOM(search), live = streamEnvironment(dom.window, dom.list.document);
+  const api = serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    position: '0123456789abcdef:1', paged: true });
+  const screen = mountOverviewScreen(dom.root);
+  t.after(screen.dispose);
+  const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+  await wait();
+  live.resync();
+  await wait();
+  assert.equal(api.lists().length, 1, 'the first page reflects the resync');
+  dom.list.get('executions-next').dispatchEvent(new Event('click'));
+  await wait();
+  assert.equal(api.lists().length, 2);
+  live.changes(1);
+  await wait();
+  assert.equal(api.lists().length, 2, 'a continuation page keeps its fence');
+  dom.list.get('executions-previous').dispatchEvent(new Event('click'));
+  await wait();
+  assert.equal(api.lists().length, 3);
+  assert.ok(api.lists().at(-1).params.to, 'with the retained end');
+  live.changes(1);
+  await wait();
+  assert.equal(api.lists().length, 3 + extra);
+});
+
+test('a tab that returns to view reads nothing for the resync of its new stream when its last read reflects it', async t => {
+  const dom = screenDOM(), live = streamEnvironment(dom.window, dom.list.document);
+  const api = serve(t, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    position: '0123456789abcdef:1' });
+  const screen = mountOverviewScreen(dom.root);
+  t.after(screen.dispose);
+  const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+  const visibility = async state => {
+    dom.list.document.visibilityState = state;
+    dom.list.document.dispatchEvent(new Event('visibilitychange'));
+    await wait();
+  };
+  await wait();
+  live.resync();
+  await wait();
+  assert.equal(api.lists().length, 1);
+  await visibility('hidden');
+  assert.equal(live.open().length, 0, 'a hidden tab withdraws');
+  await visibility('visible');
+  assert.equal(live.open().length, 1, 'a new stream, without a cursor');
+  live.resync();
+  await wait();
+  assert.equal(api.lists().length, 1, 'no read');
+  assert.equal(dom.list.get('poll-status').textContent, 'Live');
+  live.changes(2);
+  await wait();
+  assert.equal(api.lists().length, 2);
 });
 
 test('with live updates on, the page opens one stream, refreshes on its frames and closes it on disposal', async t => {

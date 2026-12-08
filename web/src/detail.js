@@ -116,6 +116,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     try {
       const response = await api.get(resource, { ...(params ? { params } : {}), signal: controller.signal });
       if (controller.signal.aborted) throw new ApiError('timeout');
+      loop.observe(job.cycle, response);
       return response;
     } catch (error) {
       throw timedOut ? new ApiError('timeout') : error instanceof ApiError ? error : new ApiError('invalid_response');
@@ -355,7 +356,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     // A frame from the change stream asks for a refresh when it may concern this execution (docs/ARCHITECTURE.md,
     // client). An ended execution is not eligible, so a frame starts nothing for it.
     request(frame) {
-      if (frame.type === 'resync' || frame.ids === null || frame.ids.includes(state.executionId)) loop.request();
+      if (frame.type === 'resync' || frame.ids === null || frame.ids.includes(state.executionId)) loop.request(frame);
     },
     streamChanged: () => loop.streamChanged(),
     togglePolling: () => { if (!state.terminal) loop.togglePaused(); },

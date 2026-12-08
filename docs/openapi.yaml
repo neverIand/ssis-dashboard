@@ -28,6 +28,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/MetaResponse'}
@@ -55,6 +56,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/FoldersResponse'}
@@ -85,6 +87,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ProjectsResponse'}
@@ -119,6 +122,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PackagesResponse'}
@@ -153,6 +157,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SummaryResponse'}
@@ -189,6 +194,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TimelineResponse'}
@@ -230,6 +236,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExecutionsResponse'}
@@ -259,6 +266,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExecutionResponse'}
@@ -291,6 +299,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExecutablesResponse'}
@@ -325,6 +334,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ChildrenResponse'}
@@ -360,6 +370,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/EventsResponse'}
@@ -395,6 +406,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ValuesResponse'}
@@ -450,6 +462,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/HistoryResponse'}
@@ -476,6 +489,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ServerResponse'}
@@ -561,6 +575,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/LivenessResponse'}
@@ -585,6 +600,7 @@ paths:
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestId'}
             Cache-Control: {$ref: '#/components/headers/NoStore'}
+            X-Change-Cursor: {$ref: '#/components/headers/ChangeCursor'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ReadinessResponse'}
@@ -2369,6 +2385,12 @@ components:
     NoStore:
       description: Do not cache monitoring responses, including errors.
       schema: {type: string, const: no-store}
+    ChangeCursor:
+      description: Only on 2xx responses while the change stream is served, never on the stream itself. The change-log
+        position (generation:sequence) taken before the response's SQL ran, so the data reflects every change the
+        detector reported up to a change-stream frame whose id is at or before it in the same generation. A window
+        whose end the client fixed before the request can still exclude what such a frame reports.
+      schema: {type: string, pattern: '^[0-9a-f]{16}:[0-9]{1,18}$'}
     RetryAfter:
       description: Seconds before a non-browser client retries; EventSource cannot read it.
       schema: {type: string, pattern: '^[0-9]{1,4}$'}

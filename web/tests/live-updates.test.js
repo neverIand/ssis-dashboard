@@ -219,16 +219,18 @@ test('an empty connection state leaves the header row, so the theme choice lines
     ':root:not([data-browser-unsupported]) .connection-state:not(:has(> :not([hidden], noscript)))', 'display', 'none');
 });
 
-// The detail screen from an enabled /meta: one stream, a frame for a running execution, and disposal.
-function detailScreen(t, { failMount = false } = {}) {
+// The detail screen from an enabled /meta: one stream, a frame for a running execution, and disposal. `positions`:
+// the X-Change-Cursor of the execution read and of its section reads.
+function detailScreen(t, { failMount = false, positions = {} } = {}) {
   const dom = detailDOM(), live = streamEnvironment(dom.window, dom.document), calls = [];
   const id = JSON.parse(dom.document.getElementById('app-config').textContent).execution_id;
   t.mock.method(globalThis, 'fetch', async url => {
     calls.push(url.pathname);
     if (url.pathname.endsWith('/meta')) return jsonResponse(envelope(enabled(metadata())));
     if (url.pathname.endsWith('/server')) return jsonResponse(envelope({ server_name: 'Server' }));
-    if (url.pathname.endsWith(`/executions/${id}`)) return jsonResponse(runningDetailResponse(id));
-    return jsonResponse(executablePage([]));     // the default tab, empty for this execution
+    const at = value => ({ headers: value ? { 'X-Change-Cursor': value } : {} });
+    if (url.pathname.endsWith(`/executions/${id}`)) return jsonResponse(runningDetailResponse(id), at(positions.detail));
+    return jsonResponse(executablePage([]), at(positions.section));   // the default tab, empty for this execution
   });
   if (failMount) {
     const query = dom.root.querySelector;
@@ -265,6 +267,17 @@ test('detail screen: with live updates on, a running execution refreshes on a fr
     assert.equal(live.held.size, 0);
     assert.deepEqual(live.errors, []);
   });
+
+for (const [section, extra] of [['0123456789abcdef:1', 0], [null, 1], ['fedcba9876543210:1', 1]]) {
+  test(`detail screen: a resync after a full read whose section is at ${section} brings ${extra} read(s)`, async t => {
+    const { live, reads } = detailScreen(t, { positions: { detail: '0123456789abcdef:1', section } });
+    await waitTimers();
+    const loaded = reads();
+    live.resync();
+    await waitTimers();
+    assert.equal(reads(), loaded + extra);
+  });
+}
 
 test('detail screen: a mount that fails leaves no stream or lock behind', async t => {
   const { dom, live } = detailScreen(t, { failMount: true });

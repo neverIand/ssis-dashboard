@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { ApiError, createApi } from '../src/api.js';
+import { ApiError, changeCursor, createApi } from '../src/api.js';
 import { deferred, envelope, jsonResponse, requestId, wireTime } from './fixtures.js';
 
 const origin = 'http://127.0.0.1:5000';
@@ -28,6 +28,17 @@ test('same-origin GET preserves prefix, exact wire values and literal name encod
     redirect: 'error', headers: { Accept: 'application/json' }, signal: undefined,
   });
   assert.equal(params.from, wireTime);
+});
+
+test('a response keeps the change-log position its data reflects; a malformed one is ignored', async () => {
+  const read = header => createApi('/api/v1/', { origin,
+    fetchImpl: async () => jsonResponse(envelope(), { headers: header === null ? {} : { 'X-Change-Cursor': header } }) })
+    .get('executions');
+  assert.equal(changeCursor(await read('0123456789abcdef:42')), '0123456789abcdef:42');
+  for (const header of [null, '', '0123456789ABCDEF:1', '0123456789abcdef:', '0123456789abcdef:1:2', `0123456789abcdef:${'9'.repeat(19)}`]) {
+    assert.equal(changeCursor(await read(header)), null, JSON.stringify(header));
+  }
+  assert.equal(changeCursor(envelope()), null, 'a payload the client did not read');
 });
 
 test('cross-origin and prefix escapes are rejected before fetch', async () => {

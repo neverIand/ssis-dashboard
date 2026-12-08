@@ -12,7 +12,7 @@ import { record } from './api.js';
 // state, as far as it heard them: a handover can cost one extra probe, and a stop that a leader had not yet relayed can
 // cost one more HEAD (the stated limit in ARCHITECTURE.md). Every new connection opens without a cursor, so with a
 // resync (or stale, then polling), and a tab that briefly followed a leader on its way out loses no change.
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 export const HANDSHAKE_MS = 10000; // budget 8: the first frame of a connection or reconnection
 export const PROBE_BACKOFF_MS = Object.freeze([30000, 60000, 120000, 240000, 300000]); // budget 15
 export const CLOSE_GRACE_MS = 1000;
@@ -45,14 +45,17 @@ function readState(value) {
       || !(value.epoch === null || (typeof value.epoch === 'string' && value.epoch.length <= 80))
       || (['live', 'reconnecting'].includes(value.phase) && value.epoch === null)
       || ![value.segment, value.attempt].every(isCount) || ![value.nextProbeAt, value.stoppedAt].every(isTime)
-      || typeof value.probing !== 'boolean') return null;
-  const { phase, reason, epoch, segment, attempt, nextProbeAt, stoppedAt, probing } = value;
-  return { phase, reason, epoch, segment, attempt, nextProbeAt, stoppedAt, probing };
+      || typeof value.probing !== 'boolean'
+      || !(value.cursor === null || (typeof value.cursor === 'string' && cursorPattern.test(value.cursor)))) return null;
+  const { phase, reason, epoch, segment, attempt, nextProbeAt, stoppedAt, probing, cursor } = value;
+  return { phase, reason, epoch, segment, attempt, nextProbeAt, stoppedAt, probing, cursor };
 }
 
 // publish(snapshot) reports this tab's connection state; deliver(frame) asks the page for a refresh. A frame is
 // { type: 'resync', reason } or { type: 'changes', ids } with the token to pass to confirm() once a refresh that started
-// at or after it has succeeded. reason 'join' is this tab's own resync: it joined a group whose stream was already live.
+// at or after it has succeeded, and its cursor: the stream's position after it, so a read whose data already reflects
+// that position (X-Change-Cursor) needs no other. reason 'join' is this tab's own resync: it joined a group whose
+// stream was already live, at the cursor the leader last relayed.
 export function createChangeStream({ apiBase, enabled, publish = () => {}, deliver = () => {},
   environment = globalThis, handshakeMs = HANDSHAKE_MS, backoffMs = PROBE_BACKOFF_MS }) {
   const { document, navigator, performance } = environment;
@@ -78,8 +81,9 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
   // ever saw it stopped, and probes once when it leads (the user trying again). Only states a leader relayed or made
   // count, not the view a tab shows while it claims the lead.
   let knewUnstopped = false, stopWitnessed = false;
+  // `cursor`: the stream's position after the last frame the leader read on this connection.
   let group = { phase: 'connecting', reason: null, epoch: null, segment: 0, attempt: 0, nextProbeAt: null,
-    stoppedAt: null, probing: false };
+    stoppedAt: null, probing: false, cursor: null };
 
   // A page callback that throws is reported, never left to break the stream's own state.
   function notify(callback, value) {
@@ -156,9 +160,10 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     if (visible && (leading || heard) && group.phase === 'live' && syncedEpoch !== group.epoch) {
       syncedEpoch = group.epoch;
       joins += 1;
-      notify(deliver, { ...(frame?.type === 'resync' ? frame : { type: 'resync', reason: 'join' }), token: token() });
+      notify(deliver, { ...(frame?.type === 'resync' ? frame : { type: 'resync', reason: 'join' }), cursor: group.cursor,
+        token: token() });
     } else if (frame && visible && syncedEpoch === group.epoch && group.phase === 'live') {
-      notify(deliver, { ...frame, token: token() });
+      notify(deliver, { ...frame, cursor: group.cursor, token: token() });
     }
     if (disposed) return;                  // a page callback disposed the stream
     if (coveredEpoch !== null && (coveredEpoch !== group.epoch || !['live', 'reconnecting'].includes(group.phase))) {
@@ -248,7 +253,7 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     current.addEventListener('error', () => onError(current));
     arm(current);
     set({ phase: probing ? 'polling' : 'connecting', epoch: `${tab}.${++connections}`, segment: 0, probing,
-      nextProbeAt: null });
+      nextProbeAt: null, cursor: null });
   }
 
   function onFrame(current, type, event) {
@@ -269,8 +274,8 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
       clearTimeout(handshake);
       handshake = handshakeAt = null;
       const refresh = type === 'resync' || frame.ids === null || frame.ids.length > 0;
-      set({ phase: 'live', reason: null, attempt: 0, nextProbeAt: null, stoppedAt: null, probing: false },
-        refresh ? frame : null, refresh ? { type, data } : null);
+      set({ phase: 'live', reason: null, attempt: 0, nextProbeAt: null, stoppedAt: null, probing: false,
+        cursor: event.lastEventId }, refresh ? frame : null, refresh ? { type, data } : null);
     }
   }
 
@@ -343,7 +348,7 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     const fallback = group.phase === 'polling' && (group.attempt > 0 || stopped);
     group = { ...group, phase: fallback ? 'polling' : 'connecting', reason: fallback ? group.reason : null,
       epoch: null, segment: 0, nextProbeAt, stoppedAt: stopped ? group.stoppedAt : null, probing: false,
-      attempt: fallback ? group.attempt : 0 };
+      attempt: fallback ? group.attempt : 0, cursor: null };
   }
 
   function lead() {

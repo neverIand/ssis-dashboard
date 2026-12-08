@@ -229,6 +229,12 @@ class Detector:
             raise ValueError('after must be a change cursor or None.')
         return int(match[2]) if match[1] == self._generation else None
 
+    def cursor(self):
+        """The log's current position, `<generation>:<sequence>`. Every event up to it was published after the poll
+        that read it, so a database read that starts after taking it reflects all of them."""
+        with self._changed:
+            return f'{self._generation}:{self._sequence}'
+
     def read(self, after, timeout=0.0):
         """Events after the cursor `after`. Waits up to `timeout` seconds for new ones; never touches
         the database. `resync` is True for no cursor (a new subscriber: load, then follow `next`), a

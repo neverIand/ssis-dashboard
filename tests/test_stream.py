@@ -296,6 +296,34 @@ class EndpointTests(unittest.TestCase):
         self.assertTrue(flag(app))
         self.assertEqual(app.test_client().head('/api/v1/changes').status_code, 200)
 
+    def test_api_responses_carry_the_change_cursor_taken_before_their_view_runs(self):
+        app, d = stream_app()
+        d.poll_once()
+        d.poll_once()
+        before = d.cursor()
+        self.assertRegex(before, r'^[0-9a-f]{16}:[1-9][0-9]*$')
+        view = app.view_functions['api.metadata']
+
+        def publishing():
+            # An event published while the view reads: the response reflects only the position before it.
+            d._publish([{'kind': 'resync', 'reason': 'start'}], state=d._state, polled=True)
+            return view()
+        app.view_functions['api.metadata'] = publishing
+        client = app.test_client()
+        response = client.get('/api/v1/meta')
+        self.assertEqual(response.headers['X-Change-Cursor'], before)
+        after = d.cursor()
+        self.assertNotEqual(after, before)
+        self.assertEqual(client.head('/api/v1/meta').headers['X-Change-Cursor'], after, 'HEAD has the same headers')
+        self.assertNotIn('X-Change-Cursor', client.get('/api/v1/meta?unknown=1').headers, 'not on a problem')
+        self.assertNotIn('X-Change-Cursor', client.head('/api/v1/changes').headers, 'the stream reads no cursor')
+        with app.app_context():                 # requests that share one application context
+            self.assertIn('X-Change-Cursor', client.get('/api/v1/meta').headers)
+            self.assertNotIn('X-Change-Cursor', client.head('/api/v1/changes').headers)
+        for other in (create_app({}), stream_app(enable=False)[0]):
+            with self.subTest(app=other):
+                self.assertNotIn('X-Change-Cursor', other.test_client().get('/api/v1/meta').headers)
+
     def test_admission_comes_first_for_every_method_and_head_and_options_take_no_slot(self):
         app, _ = stream_app()
         client = app.test_client()

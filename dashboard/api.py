@@ -145,8 +145,15 @@ def problem_response(status, *, response=None, cursor_error=None, configuration=
 
 
 def _before_request():
+    # A request can reuse an application context that an earlier request filled (an outer app_context()).
+    g.pop('change_cursor', None)
     if not is_api_request() or request.routing_exception is not None:
         return
+    # With live updates, the change-log position this response reflects, taken before any of its SQL runs. The
+    # stream itself reads nothing from the detector before its admission.
+    detector = current_app.extensions.get('change_detector')
+    if detector is not None and 'change_stream' in current_app.extensions and request.endpoint != 'api.changes':
+        g.change_cursor = detector.cursor()
     if request.method in ('GET', 'HEAD') and (
             request.content_length not in (None, 0) or 'Transfer-Encoding' in request.headers):
         raise InvalidInput('Monitoring requests have no body.')
@@ -160,6 +167,9 @@ def _before_request():
 def _after_request(response):
     if is_api_request():
         response.headers['Cache-Control'] = 'no-store'
+        cursor = g.get('change_cursor')
+        if cursor is not None and 200 <= response.status_code < 300:
+            response.headers['X-Change-Cursor'] = cursor
     return response
 
 

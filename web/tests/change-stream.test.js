@@ -3,7 +3,7 @@ import test from 'node:test';
 import { CLOSE_GRACE_MS, createChangeStream, HANDSHAKE_MS, PROBE_BACKOFF_MS, readFrame } from '../src/change-stream.js';
 
 const START = 1_000_000;
-const GROUP = 'ssis-dashboard changes v1 /app/api/v1/changes';
+const GROUP = 'ssis-dashboard changes v2 /app/api/v1/changes';
 const mark = tab => `${GROUP} leader ${tab}`;
 const cursor = sequence => `0123456789abcdef:${sequence}`;
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -224,13 +224,13 @@ function browser(t) {
     // A channel of the group that is no tab of this module, to post crafted messages.
     outsider(from = 'outsider') {
       const channel = new Channel(GROUP, { crashed: false });
-      return { post: message => channel.postMessage({ v: 1, from, ...message }), close: () => channel.close() };
+      return { post: message => channel.postMessage({ v: 2, from, ...message }), close: () => channel.close() };
     },
   };
 }
 
 const live = { phase: 'live', reason: null, epoch: 'x.1', segment: 0, attempt: 0, nextProbeAt: null, stoppedAt: null,
-  probing: false };
+  probing: false, cursor: '0123456789abcdef:1' };
 
 test('readFrame accepts only the contract frames', () => {
   assert.deepEqual(readFrame('resync', { reason: 'cursor' }), { type: 'resync', reason: 'cursor' });
@@ -530,6 +530,8 @@ test('budget 16: two tabs share one stream; the follower joins with a resync and
   await flush();
   assert.deepEqual(follower.frames.map(({ type }) => type), ['resync', 'changes']);
   assert.equal(follower.frames[1].token, follower.stream.token());
+  // Each frame carries the stream position after it, the leader's and the relayed alike.
+  assert.deepEqual([...a.frames, ...follower.frames].map(frame => frame.cursor), [cursor(1), cursor(2), cursor(1), cursor(2)]);
 
   const first = b.last();
   a.hide();
@@ -546,12 +548,23 @@ test('budget 16: two tabs share one stream; the follower joins with a resync and
   await flush();
   assert.equal(follower.frames.at(-1).type, 'resync');
   assert.equal(a.frames.length, 2, 'a hidden tab gets no frames');
+  b.last().changes(null, 4);
+  await flush();
+  assert.equal(follower.frames.at(-1).cursor, cursor(4));
+  const frames = follower.frames.length;
+  b.last().fail();                         // the connection drops; the same source reconnects with id 4
+  await flush();
+  assert.equal(follower.state.phase, 'reconnecting');
+  b.last().changes([], 4);                 // nothing new: no refresh, and the position stays
+  await flush();
+  assert.equal(follower.state.phase, 'live');
+  assert.equal(follower.frames.length, frames);
 
   a.show();
   assert.equal(a.state.phase, 'connecting');
   await flush();
   assert.equal(a.state.phase, 'live');
-  assert.deepEqual(a.frames.slice(2).map(({ type, reason }) => [type, reason]), [['resync', 'join']]);
+  assert.deepEqual(a.frames.slice(2).map(({ type, reason, cursor }) => [type, reason, cursor]), [['resync', 'join', cursor(4)]]);
   assert.equal(a.stream.confirm(a.frames.at(-1).token), true);
   assert.equal(b.open().length, 1);
 });
@@ -796,8 +809,10 @@ test('followers follow only a sender that holds its leader lock, and ignore mess
     { kind: 'frame', state: live, frame: { type: 'changes', data: { ids: [1] } } },
     { kind: 'frame', state, frame: changes },                                     // a frame while not live
     { kind: 'state', state: { ...state, stoppedAt: true } },
+    { kind: 'state', state: { ...state, cursor: 'not-a-cursor' } },
+    { kind: 'state', state: { ...state, cursor: undefined } },                  // a state from protocol 1
   ]) outsider.post(message);
-  outsider.post({ kind: 'state', state, v: 2 });
+  outsider.post({ kind: 'state', state, v: 1 });
   await flush();
   assert.deepEqual(follower.state, before);
   assert.equal(follower.frames.length, 1);

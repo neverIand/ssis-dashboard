@@ -197,6 +197,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       const response = await request('metrics/summary', { folder: selection.folder, project: selection.project, package: selection.package,
         from: page.meta.from, to: page.meta.to });
       if (disposed || current !== generation) return;
+      loop.observe(cycle, response);
       const counts = readSummary(response, page, metadata, display);
       if (cycle && !state.timeline.open) loop.complete(cycle);
       emit({ phase: state.timeline.open ? 'loading-summary' : 'ready', summary: counts,
@@ -231,6 +232,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     try {
       const response = await request('metrics/timeline',timelineParams(selection,page,bucket));
       if (disposed || current !== generation) return;
+      loop.observe(cycle, response);
       const result = readTimeline(response,selection,page,bucket,metadata,display);
       timelineFor = state.page === page ? pageSerial : null;
       if (cycle && afterPhase === 'ready') loop.complete(cycle);
@@ -268,6 +270,10 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       const params = { ...selectionParams(selection), ...bounds, ...(cursor === null ? {} : { cursor }) };
       const response = await request('executions', params);
       if (disposed || current !== generation) return;
+      // Page one of an open-ended window (a relative preset, the server's default or a start without an end) whose end
+      // this page fixed before the server took its position: an execution created after that end is outside the read
+      // whatever the position says, so such a read has none. Later pages keep their fence even on refresh.
+      loop.observe(cycle, index === 0 && !selection.to && (selection.created || cohort) ? null : response);
       const page = readExecutionPage(response, { ...selection, ...bounds }, metadata, display);
       clock.observe(page.meta.generated_at);
       if (cohort && (page.meta.from !== cohort.from || page.meta.to !== cohort.to
@@ -376,7 +382,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     },
     setVisible: loop.setVisible,
     // A frame from the change stream asks for a refresh; any frame it delivers may change this page or its counts.
-    request: () => loop.request(),
+    request: frame => loop.request(frame),
     streamChanged: () => loop.streamChanged(),
     togglePolling: () => loop.togglePaused(),
     next() {

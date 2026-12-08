@@ -534,6 +534,24 @@ test('with live updates on, standalone History opens one stream, refreshes on it
   assert.deepEqual(live.errors, []);
 });
 
+test('History serves a resync that its read already reflects, and reads again for a later change', async t => {
+  let live;
+  const dom = screen(t, scoped, { meta: { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } },
+    before: page => { live = streamEnvironment(page.window, page.document); },
+    respond: params => jsonResponse(historyPage([historyRow('5')], { direction: params.direction, limit: Number(params.limit) }),
+      { headers: { 'X-Change-Cursor': '0123456789abcdef:1' } }) });
+  const wait = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); };
+  await wait();
+  const reads = dom.history().length;
+  live.resync();
+  await wait();
+  assert.equal(dom.history().length, reads);
+  assert.equal(dom.get('history-poll-status').textContent, 'Live');
+  live.changes(2);
+  await wait();
+  assert.equal(dom.history().length, reads + 1);
+});
+
 test('a failed History refresh keeps its page and puts the error in the status title', async t => {
   const dom = screen(t, scoped, { respond: (params, reads) => reads > 1
     ? jsonResponse({ type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable' }, { status: 503 })
