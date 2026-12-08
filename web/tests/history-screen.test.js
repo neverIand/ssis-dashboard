@@ -62,10 +62,10 @@ test('standalone History keeps its refresh state during a pending refresh, with 
   await settle();
   delayed = true; dom.click('history-refresh'); await settle();
   assert.equal(dom.get('history-poll-status').textContent, 'Polling');
-  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
   pending.resolve(jsonResponse(historyPage([historyRow('5')]))); await settle();
   assert.equal(dom.get('history-poll-status').textContent, 'Polling');
-  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
 });
 
 // The standalone History page on the detail double: wiring evidence only, no browser, focus or layout claims.
@@ -75,10 +75,10 @@ test('standalone History keeps its refresh state while the first page of a scope
   await settle();
   const status = dom.get('history-poll-status');
   assert.deepEqual([status.textContent, status.dataset.tone, status.title],
-    ['Polling', 'polling', 'Loading history · Live updates off; auto refresh on']);
+    ['Polling', 'polling', 'Loading history · Auto refresh on']);
   pending.resolve(jsonResponse(historyPage([historyRow('5')]))); await settle();
   assert.deepEqual([status.textContent, status.dataset.tone, status.title],
-    ['Polling', 'polling', 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on']);
+    ['Polling', 'polling', 'Observed 2026-10-17 17:00:00 · Auto refresh on']);
 });
 
 function screen(t, search, { respond = null, hidden = false, state = null, meta = metadata, before = () => {} } = {}) {
@@ -138,7 +138,7 @@ test('settings enable the scope form; a loaded scope shows its title, identity, 
   // Standalone rows name their folder, project and package.
   assert.match(dom.historyBody.textContent, /Folder .* \/ Project \/ Main\.dtsx/);
   assert.equal(dom.get('history-poll-status').textContent, 'Polling');
-  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Pause auto refresh');
   assert.equal(dom.get('history-refresh').getAttribute('aria-disabled'), 'false');
 });
@@ -257,7 +257,7 @@ test('the pause button and tab visibility reach the History loader', async t => 
   assert.match(dom.get('history-poll-status').title, /\(tab hidden\)$/);
   dom.document.visibilityState = 'visible'; dom.document.dispatchEvent(new Event('visibilitychange')); await settle();
   assert.equal(dom.get('history-poll-status').textContent, 'Polling');
-  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('history-poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
   dom.click('history-poll-toggle'); await settle();
   assert.equal(dom.get('history-poll-toggle').getAttribute('aria-label'), 'Resume auto refresh');
   assert.equal(dom.get('history-poll-status').textContent, 'Paused');

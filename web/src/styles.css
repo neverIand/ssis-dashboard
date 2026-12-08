@@ -103,7 +103,7 @@ h2 {
   font-weight: 600;
 }
 
-.page-header {
+body > header {
   background: var(--sd-surface);
   border-bottom: 1px solid var(--sd-border);
 }
@@ -169,6 +169,22 @@ main {
 :root:not([data-browser-unsupported]) .connection-state:not(:has(> :not([hidden], noscript))) { display: none; }
 .header-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.8rem; min-width: 0; margin-left: auto; }
 .header-meta .server-label { color: var(--sd-text); }
+/* Links and tools that would wrap onto a third header row move behind the Menu button (ui.js); an open menu gives
+   them the rows below the brand. A closed menu keeps them as an invisible, zero-height box of their one-row width,
+   out of flow and anchored to the header's right edge (any overflow runs off the left, which does not scroll), so
+   ui.js still sees text size changes. The measure modes lay them out on one
+   row (row) and across the header's content box (space), whether or not they are shown. */
+.menu-button { margin-left: auto; }
+.header-content { position: relative; }
+.header-content[data-menu] > nav { flex-basis: 100%; }
+.header-content[data-menu="closed"] > nav {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0; width: max-content; max-width: none; height: 0;
+  overflow: hidden; visibility: hidden;
+}
+.header-content[data-measure] > nav { position: static; display: flex; max-width: none; }
+.header-content[data-measure="row"] > nav { flex: none; flex-wrap: nowrap; width: max-content; }
+.header-content[data-measure="row"] .header-tools { flex-wrap: nowrap; }
+.header-content[data-measure="space"] > nav { flex: 0 0 100%; width: auto; min-width: 0; }
 
 .panel {
   min-width: 0;
@@ -441,9 +457,14 @@ input:disabled, select:disabled, button:disabled, button[aria-disabled="true"] {
   border-color: var(--sd-border);
 }
 
+/* The summary panel is the query container, so its content box excludes the borders at any zoom. The cards share
+   one row while each keeps 9rem; otherwise they take two columns, so four cards never split 3 + 1. Five cards (Other
+   shown) need 45rem. */
+[data-summary] { container-type: inline-size; }
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .summary-card {
@@ -459,6 +480,18 @@ input:disabled, select:disabled, button:disabled, button[aria-disabled="true"] {
 }
 
 .summary-card + .summary-card { border-left: 1px solid var(--sd-border); }
+@container (width < 36rem) {
+  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; }
+  .summary-card:nth-child(odd) { border-left: 0; }
+  .summary-card:nth-child(n+3) { border-top: 1px solid var(--sd-border); }
+}
+@container (36rem <= width < 45rem) {
+  .summary-grid:has(> [data-status-card="other"]:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row;
+    & > .summary-card:nth-child(odd) { border-left: 0; }
+    & > .summary-card:nth-child(n+3) { border-top: 1px solid var(--sd-border); }
+  }
+}
 .summary-card[aria-current="true"] { background: var(--sd-action-soft); }
 .summary-card[href]:hover { background: var(--sd-subtle); color: inherit; }
 
@@ -859,9 +892,6 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
   .filter-popover { max-height: 75vh; }
   .scope-trigger { max-width: 100%; }
   [data-status-choices] { grid-template-columns: minmax(0, 1fr); }
-  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .summary-card:nth-child(odd) { border-left: 0; }
-  .summary-card:nth-child(n+3) { border-top: 1px solid var(--sd-border); }
   .detail-title h1 { flex-basis: 100%; }
   .detail-title .info-tip { translate: none; }
   .history-choices { grid-template-columns: minmax(0, 1fr); }

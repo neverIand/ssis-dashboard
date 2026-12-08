@@ -1,3 +1,4 @@
+{% from "app/controls.html" import icon -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -17,10 +18,11 @@
 </head>
 <body data-dashboard-app data-screen="{% block screen %}{% endblock %}" data-startup="starting">
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <header class="page-header">
+    <header>
         <div class="header-content">
             <p class="brand">SSIS Dashboard <span>v{{ app_version }}</span></p>
-            <nav aria-label="Dashboard navigation">
+            <button type="button" class="icon-button menu-button" data-header-menu aria-controls="header-nav" aria-expanded="false" aria-label="Menu" title="Menu" hidden>{{ icon("menu") }}</button>
+            <nav id="header-nav" aria-label="Dashboard navigation">
                 <a href="{{ url_for('frontend.overview') }}">Overview</a>
                 <a href="{{ url_for('frontend.history') }}">History</a>
                 {% block navigation %}<a href="{{ url_for('packages') }}" aria-label="Legacy dashboard">Legacy</a>{% endblock %}

@@ -31,12 +31,12 @@ test('a running detail keeps its refresh state during refresh, with its observat
   const status = dom.get('detail-poll-status');
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'false');
   assert.equal(status.textContent, 'Polling');
-  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
   delayed = true;
   dom.get('detail-refresh').dispatchEvent(new Event('click'));
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'true');
   assert.equal(status.textContent, 'Polling');
-  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Previous observation shown. · Live updates off; auto refresh on');
+  assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · Previous observation shown. · Auto refresh on');
   pending.reject(new ApiError('http', { status: 503, requestId })); await settle();
   assert.equal(dom.get('detail-refresh').getAttribute('data-refreshing'), 'false');
   assert.equal(status.textContent, 'Retrying');
@@ -606,7 +606,7 @@ test('detail status titles carry the observation time and the refresh state', as
   for (const [index, mode] of ['on', 'paused', 'on'].entries()) {
     const status = dom.get('detail-poll-status');
     assert.equal(status.textContent, mode === 'paused' ? 'Paused' : 'Polling');
-    assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · ' + (mode === 'paused' ? 'Auto refresh paused' : 'Live updates off; auto refresh on'));
+    assert.equal(status.title, 'Observed 2026-10-17 17:00:00 · ' + (mode === 'paused' ? 'Auto refresh paused' : 'Auto refresh on'));
     if (index < 2) { clickNode(dom.get('detail-poll-toggle')); t.mock.timers.tick(0); await flush(); }
   }
   assert.equal(dom.calls.length, 4);

@@ -135,9 +135,9 @@ test('display text is independent of zh-CN and non-Latin default locales', t => 
 
 // The refresh state is a word and a dot's tone (P5.3e); the page puts the observation time in the title.
 for (const [mode, failures, word, tone, detail] of [
-  ['idle', 0, 'Polling', 'polling', 'Live updates off; auto refresh on'],
-  ['scheduled', 0, 'Polling', 'polling', 'Live updates off; auto refresh on'],
-  ['updating', 0, 'Polling', 'polling', 'Live updates off; auto refresh on'],
+  ['idle', 0, 'Polling', 'polling', 'Auto refresh on'],
+  ['scheduled', 0, 'Polling', 'polling', 'Auto refresh on'],
+  ['updating', 0, 'Polling', 'polling', 'Auto refresh on'],
   ['scheduled', 1, 'Retrying', 'waiting', 'Refresh failed; retry scheduled'],
   ['updating', 1, 'Retrying', 'waiting', 'Refresh failed; retrying now'],
   ['paused', 0, 'Paused', 'idle', 'Auto refresh paused'],

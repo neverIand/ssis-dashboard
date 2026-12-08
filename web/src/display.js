@@ -119,7 +119,7 @@ export function refreshStatus(poll, ended = false) {
     return { word: 'Retrying', tone: 'waiting',
       detail: `Refresh failed; ${poll.mode === 'updating' ? 'retrying now' : 'retry scheduled'}` };
   }
-  return streamStatus(poll.stream) ?? { word: 'Polling', tone: 'polling', detail: 'Live updates off; auto refresh on' };
+  return streamStatus(poll.stream) ?? { word: 'Polling', tone: 'polling', detail: 'Auto refresh on' };
 }
 
 const streamReasons = { timeout: 'Live updates did not answer within 10 s', closed: 'Live updates closed',

@@ -91,6 +91,70 @@ export function mountThemeChoice(root) {
   return () => { select.removeEventListener('change', change); window.removeEventListener('storage', synced); };
 }
 
+// Below the brand, the navigation and header tools keep one row while they fit; when they would wrap onto a third
+// header row, the Menu button shows and hides them instead. Their one-row width is compared with the header's
+// content box, both laid out in measure modes (styles.css), whether or not they are shown, so opening the menu never
+// changes the decision. It is measured again on a resize, on a change inside the navigation (the server label and
+// timezone arrive after start-up) and, a frame later, when the navigation's box changes size (text-only zoom or a
+// minimum font size changes the layout without a resize; a closed menu keeps an invisible one-row box for this).
+export function mountHeaderMenu(root) {
+  const header = root.querySelector('.header-content'), button = root.querySelector('[data-header-menu]');
+  const nav = header?.querySelector(':scope > nav');
+  if (!button || !nav) return () => {};
+  const document = root.ownerDocument, window = document.defaultView;
+  let frame = 0;
+  const expand = open => {
+    button.setAttribute('aria-expanded', String(open));
+    header.dataset.menu = open ? 'open' : 'closed';
+  };
+  // The links show again; a focused Menu button leaves, so the focus moves to the first link it was showing.
+  const restore = () => {
+    const focused = document.activeElement === button;
+    button.hidden = true;
+    delete header.dataset.menu;
+    button.setAttribute('aria-expanded', 'false');
+    if (focused) nav.querySelector('a')?.focus({ preventScroll: true });
+  };
+  const width = mode => { header.dataset.measure = mode; return nav.getBoundingClientRect().width; };
+  const fits = () => {
+    const needed = width('row'), space = width('space');
+    delete header.dataset.measure;
+    return needed <= space;
+  };
+  const update = () => {
+    const collapsed = !fits();
+    if (collapsed === !button.hidden) return;
+    if (!collapsed) { restore(); return; }
+    button.hidden = false;
+    expand(nav.contains(document.activeElement));
+  };
+  // A size change measures after the observer's delivery, so the layout change it causes is not reported in the
+  // same frame.
+  const later = () => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(update); };
+  const toggle = () => expand(button.getAttribute('aria-expanded') !== 'true');
+  const escape = event => {
+    if (event.key !== 'Escape' || header.dataset.menu !== 'open') return;
+    if (event.target !== button && !nav.contains(event.target)) return;
+    expand(false); button.focus();
+  };
+  const changes = new window.MutationObserver(update), sizes = new window.ResizeObserver(later);
+  changes.observe(nav, { subtree: true, childList: true, characterData: true, attributeFilter: ['hidden'] });
+  sizes.observe(nav);
+  button.addEventListener('click', toggle);
+  header.addEventListener('keydown', escape);
+  window.addEventListener('resize', update);
+  update();
+  return () => {
+    changes.disconnect();
+    sizes.disconnect();
+    window.cancelAnimationFrame(frame);
+    button.removeEventListener('click', toggle);
+    header.removeEventListener('keydown', escape);
+    window.removeEventListener('resize', update);
+    restore();
+  };
+}
+
 export function inlineStatus(node, text, detail = '') {
   delete node.dataset.tone;
   node.textContent = text;

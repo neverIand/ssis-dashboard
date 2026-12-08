@@ -78,6 +78,25 @@ test('parsing survives braces in strings; range and nested media evaluate; unkno
   assert.equal(await both.get('.y', 'order', { media: '(forced-colors: active)', width: 1400 }), undefined);
   assert.equal(await both.get('.y', 'order', { width: 420 }), undefined);
   assert.equal(await both.get('.y', 'order', { media: '(forced-colors: active)' }), undefined);
+  // A container query measures the query container in root rems (15 px), not the viewport in initial rems.
+  const contained = await stylesheet(`@container (width < 36rem) { .z { order: 1 } }
+    @container (36rem <= width < 45rem) { .z { order: 2 } }`);
+  assert.equal(await contained.get('.z', 'order', { container: 539 }), '1');
+  assert.equal(await contained.get('.z', 'order', { container: 541 }), '2');
+  assert.equal(await contained.get('.z', 'order', { container: 676 }), undefined);
+  assert.equal(await contained.get('.z', 'order', { width: 500 }), undefined, 'a viewport width is not a container width');
+  const summed = await stylesheet('@container (width < calc(36rem + 2px)) { .z { order: 1 } }');
+  assert.equal(await summed.get('.z', 'order', { container: 541 }), '1', 'a calc() sum of lengths evaluates');
+  assert.equal(await summed.get('.z', 'order', { container: 542 }), undefined);
+  // Lightning CSS prints a zero length without its unit.
+  const zero = await stylesheet('@container (width > 0px) { .z { order: 1 } } @media (width > calc(0px + 0px)) { .y { order: 1 } }');
+  assert.equal(await zero.get('.z', 'order', { container: 1 }), '1');
+  assert.equal(await zero.get('.z', 'order', { container: 0 }), undefined);
+  assert.equal(await zero.get('.y', 'order', { width: 1 }), '1');
+  const portrait = await stylesheet('@container (orientation: portrait) { .x { order: 1 } }');
+  await assert.rejects(portrait.get('.x', 'order', { container: 600 }), /Unsupported/);
+  const named = await stylesheet('@container cards (width < 9rem) { .z { order: 3 } }');
+  await assert.rejects(named.get('.z', 'order', { container: 100 }), /Unsupported/, 'named containers are not modelled');
   const unknown = await stylesheet('@media (orientation: portrait), (width > 10px) { .v { order: 1 } }');
   await assert.rejects(unknown.get('.v', 'order', { width: 600 }), /Unsupported/);
   // Cascade-changing at-rules are rejected, not dropped; a comment marker inside a string is text.

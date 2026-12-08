@@ -58,7 +58,7 @@ test('a new selection keeps the refresh state while its first page loads, so the
   wait = true;
   const applying = view.apply({ ...defaultSelection(settings), folder: 'Other' });
   assert.deepEqual([status.textContent, status.dataset.tone, status.title],
-    ['Polling', 'polling', 'Loading executions · Live updates off; auto refresh on']);
+    ['Polling', 'polling', 'Loading executions · Auto refresh on']);
   pending.resolve(page([item('4')]));
   await applying;
   assert.deepEqual([status.textContent, status.dataset.tone], ['Polling', 'polling']);
@@ -86,7 +86,7 @@ test('the cohort tip keeps the loaded window through refresh, updates it and cle
   assert.equal(tip.textContent, loaded, 'the retained page still owns its exact window');
   assert.equal(dom.get('poll-status').textContent, 'Polling');
   assert.equal(dom.get('poll-status').title,
-    'Observed 2026-10-17 17:00:00 · Previous counts shown. · Live updates off; auto refresh on');
+    'Observed 2026-10-17 17:00:00 · Previous counts shown. · Auto refresh on');
   current = { ...page([]), meta: { ...current.meta, to: '2026-10-18T18:00:00.7654321Z' } };
   pending.resolve(current); await refreshing;
   assert.equal(tip.textContent, ' Window: 2026-10-17 01:00:00 → 2026-10-18 19:00:00 (end exclusive).');
@@ -224,7 +224,7 @@ test('keyed rendering reuses rows and links, patches values, removes/adds/reorde
   assert.equal(dom.scroll.scrollTop, 5);
   assert.equal(dom.get('executions-status').textContent, 'Page 1 · 3 rows');
   assert.equal(dom.get('poll-status').textContent, 'Polling');
-  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
   assert.equal(dom.get('executions-status').title, 'Observed 2026-10-17 17:00:00');
   assert.doesNotMatch(dom.get('executions-status').textContent, /Updated|Live results/);
   assert.equal(dom.get('overview-refresh').attributes.get('aria-disabled'), 'false');
@@ -353,7 +353,7 @@ test('summary refresh failure uses the retained counts time and preserves full i
   fail = false; dom.get('overview-refresh').dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 5, 'Summary retry keeps its existing single-request owner');
-  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Live updates off; auto refresh on');
+  assert.equal(dom.get('poll-status').title, 'Observed 2026-10-17 17:00:00 · Auto refresh on');
 });
 
 test('Overview supports manual refresh while paused and reads the entry pause in a fresh document', async t => {
@@ -544,6 +544,22 @@ test('O1/O2/O8: count links inherit level colour; failed rows have a non-colour-
   await expectStyle(assert, sheet, '.summary-card', 'flex-wrap', 'wrap', { width: 1400 });
   await expectStyle(assert, sheet, '.summary-card', 'flex-direction', 'column', { width: 900 });
   await expectStyle(assert, sheet, '.summary-card', 'align-items', 'flex-start', { width: 900 });
+  // Summary cards share one row while each keeps 9rem in the panel's content box, otherwise two columns: four cards
+  // never split 3 + 1, as they did on 501-571 px screens. With Other shown, five cards need 45rem.
+  await expectStyle(assert, sheet, '[data-summary]', 'container-type', 'inline-size');
+  const grid = '.summary-grid', five = '.summary-grid:has(> [data-status-card="other"]:not([hidden]))';
+  const two = 'repeat(2, minmax(0, 1fr))', odd = ['.summary-card + .summary-card', '.summary-card:nth-child(odd)'];
+  await expectStyle(assert, sheet, grid, 'grid-auto-flow', 'column', { container: 540 });
+  await expectStyle(assert, sheet, odd, 'border-left-width', '1px', { container: 540 });
+  await expectStyle(assert, sheet, grid, 'grid-template-columns', two, { container: 539 });
+  await expectStyle(assert, sheet, grid, 'grid-auto-flow', 'row', { container: 539 });
+  await expectStyle(assert, sheet, odd, 'border-left-width', '0', { container: 539 });
+  await expectStyle(assert, sheet, '.summary-card:nth-child(n+3)', 'border-top', '1px solid var(--sd-border)', { container: 539 });
+  await expectStyle(assert, sheet, [grid, five], 'grid-template-columns', two, { container: 674 });
+  await expectStyle(assert, sheet, [grid, five], 'grid-auto-flow', 'column', { container: 675 });
+  assert.equal(await sheet.get([grid, five], 'grid-template-columns', { container: 675 }), undefined);
+  await expectStyle(assert, sheet, [...odd, `${five} > .summary-card:nth-child(odd)`], 'border-left-width', '0',
+    { container: 674 });
 });
 
 

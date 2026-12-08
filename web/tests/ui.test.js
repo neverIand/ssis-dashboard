@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { mountSkipLink, breakableText, mountClearButton, mountInfoTips, positionPopover } from '../src/ui.js';
+import { mountSkipLink, breakableText, mountClearButton, mountHeaderMenu, mountInfoTips, positionPopover } from '../src/ui.js';
 import { Node, overviewDOM } from './overview-dom.js';
 import { installPopover } from './popover-dom.js';
+import { expectStyle, loadStylesheet } from './css-rules.js';
 
 test('the skip link focuses the main region without following its fragment, and stops after dispose', () => {
   const document = { activeElement: null };
@@ -120,4 +122,167 @@ test('info tips work on hover/focus, fit beside the viewport scrollbar, dismiss 
   dispatch(document, 'keydown', button, 'Escape'); assert.equal(tip.matches(':popover-open'), false);
   assert.equal(document.activeElement, button);
   dispose(); container.dispatchEvent(new Event('pointerenter')); assert.equal(tip.matches(':popover-open'), false);
+});
+
+// A header double: in the row measure mode the links and tools measure `needed` px; in the space mode they span the
+// header's content box, its width less 16 px padding on each side. Size observers run their callback through a queued
+// animation frame, as ui.js asks; ui.js reads no computed padding.
+function headerMenu({ width = 600, needed = 500 } = {}) {
+  const document = { activeElement: null }, observers = [], frames = new Map();
+  let nextFrame = 0;
+  const observer = kind => class {
+    constructor(callback) { this.kind = kind; this.callback = callback; this.targets = []; observers.push(this); }
+    observe(target, options) { this.targets.push(target); this.options = options; }
+    disconnect() { this.targets = []; }
+  };
+  const window = Object.assign(new EventTarget(), {
+    MutationObserver: observer('mutation'), ResizeObserver: observer('resize'),
+    requestAnimationFrame(callback) { frames.set(++nextFrame, callback); return nextFrame; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const runFrames = () => { const due = [...frames.values()]; frames.clear(); due.forEach(callback => callback()); };
+  document.defaultView = window;
+  const element = extra => Object.assign(new EventTarget(), { dataset: {}, attributes: new Map(),
+    setAttribute(name, value) { this.attributes.set(name, String(value)); },
+    getAttribute(name) { return this.attributes.get(name) ?? null; },
+    focus(options) { document.activeElement = this; this.focusOptions = options; }, ...extra });
+  const layout = { width, needed };
+  const link = element(), retry = element();
+  const nav = element({ contains: node => node === link, querySelector: selector => selector === 'a' ? link : null,
+    getBoundingClientRect: () => ({ width: header.dataset.measure === 'row' ? layout.needed : layout.width - 32 }) });
+  const header = element({ querySelector: selector => selector === ':scope > nav' ? nav : null,
+    getBoundingClientRect: () => ({ width: layout.width }) });
+  const button = element({ hidden: true });
+  button.setAttribute('aria-expanded', 'false');
+  const root = { ownerDocument: document,
+    querySelector: selector => ({ '.header-content': header, '[data-header-menu]': button })[selector] ?? null };
+  const notify = kind => observers.filter(item => item.kind === kind && item.targets.length).forEach(item => item.callback([]));
+  const resize = value => { layout.width = value; window.dispatchEvent(new Event('resize')); };
+  // A key pressed with the focus on a header element; the keydown bubbles to the header.
+  const key = (name, target = document.activeElement) => {
+    const event = Object.assign(new Event('keydown'), { key: name });
+    Object.defineProperty(event, 'target', { value: target });
+    header.dispatchEvent(event);
+  };
+  const state = () => [button.hidden, header.dataset.menu, button.getAttribute('aria-expanded')];
+  return { document, window, header, nav, button, link, retry, layout, observers, frames, runFrames, notify, resize,
+    key, state, root };
+}
+
+test('the header menu shows when its links and tools would wrap onto a third row, and opens and closes', () => {
+  const dom = headerMenu(), { state } = dom;
+  const dispose = mountHeaderMenu(dom.root);
+  assert.deepEqual(state(), [true, undefined, 'false'], 'one row of 500 px fits a 568 px content box');
+  assert.equal('measure' in dom.header.dataset, false, 'measure mode ends after each measurement');
+  const [mutations, sizes] = dom.observers;
+  assert.deepEqual([mutations.targets, mutations.options],
+    [[dom.nav], { subtree: true, childList: true, characterData: true, attributeFilter: ['hidden'] }]);
+  assert.deepEqual(sizes.targets, [dom.nav], 'the navigation box is watched for text size changes');
+
+  dom.resize(532);
+  assert.deepEqual(state(), [true, undefined, 'false'], 'exactly 500 px of content fits');
+  // A size change (larger text, no resize event) measures one frame later; a second change in that frame measures once.
+  dom.layout.needed = 500.25; dom.notify('resize'); dom.notify('resize');
+  assert.deepEqual(state(), [true, undefined, 'false'], 'nothing changes during the observer delivery');
+  assert.equal(dom.frames.size, 1);
+  dom.runFrames();
+  assert.deepEqual(state(), [false, 'closed', 'false'], 'a quarter pixel more wraps, so the links collapse');
+  // Smaller text again: the closed navigation's invisible box shrinks, and the links return without a resize.
+  dom.layout.needed = 500; dom.notify('resize'); dom.runFrames();
+  assert.deepEqual(state(), [true, undefined, 'false'], 'a closed menu restores the links when they fit again');
+  dom.layout.needed = 1 / 64 + 500; dom.notify('resize'); dom.runFrames();
+  assert.deepEqual(state(), [false, 'closed', 'false'], 'one layout unit more collapses them');
+  dom.layout.needed = 500; dom.resize(531);
+  assert.deepEqual(state(), [false, 'closed', 'false'], 'a narrower header keeps them collapsed');
+  dom.button.dispatchEvent(new Event('click'));
+  assert.deepEqual(state(), [false, 'open', 'true']);
+  dom.resize(531);
+  assert.deepEqual(state(), [false, 'open', 'true'], 'an open menu measures the same and stays open');
+  dom.button.dispatchEvent(new Event('click'));
+  assert.deepEqual(state(), [false, 'closed', 'false']);
+  dom.notify('resize');
+  dispose();
+  assert.deepEqual(state(), [true, undefined, 'false'], 'dispose leaves the links shown and the button hidden');
+  assert.deepEqual(dom.observers.map(item => item.targets), [[], []], 'both observers disconnect');
+  assert.equal(dom.frames.size, 0, 'a queued measurement is cancelled');
+  dom.resize(300); dom.button.dispatchEvent(new Event('click'));
+  assert.deepEqual(state(), [true, undefined, 'false'], 'no listener runs after dispose');
+});
+
+test('Escape inside the header menu closes it; widening moves the focus from Menu to the first link', () => {
+  const dom = headerMenu({ width: 400 }), { state, key } = dom;
+  mountHeaderMenu(dom.root);
+  // Escape closes an open menu and returns focus to its button, from a link or the button; a key elsewhere in the
+  // header (Retry settings), another key and a closed menu are left alone.
+  dom.button.dispatchEvent(new Event('click')); dom.link.focus();
+  key('Enter'); assert.deepEqual(state(), [false, 'open', 'true']);
+  key('Escape', dom.retry); assert.deepEqual(state(), [false, 'open', 'true'], 'outside the menu');
+  assert.equal(dom.document.activeElement, dom.link);
+  key('Escape', dom.link); assert.deepEqual(state(), [false, 'closed', 'false']);
+  assert.equal(dom.document.activeElement, dom.button);
+  dom.document.activeElement = null; key('Escape', dom.button); assert.equal(dom.document.activeElement, null);
+  dom.button.dispatchEvent(new Event('click')); key('Escape', dom.button);
+  assert.deepEqual(state(), [false, 'closed', 'false']);
+
+  // The focused Menu button leaves on widening: the first link takes the focus without scrolling.
+  dom.button.focus(); dom.resize(900);
+  assert.deepEqual(state(), [true, undefined, 'false']);
+  assert.equal(dom.document.activeElement, dom.link);
+  assert.deepEqual(dom.link.focusOptions, { preventScroll: true });
+  // A longer server label (a change inside the navigation) collapses them again, open if the focus is inside.
+  dom.layout.needed = 900; dom.notify('mutation');
+  assert.deepEqual(state(), [false, 'open', 'true']);
+  // Widening with the focus elsewhere leaves it there.
+  dom.document.activeElement = dom.retry; dom.layout.needed = 500; dom.resize(900);
+  assert.equal(dom.document.activeElement, dom.retry);
+});
+
+test('the links are compared with the laid-out content box and measure mode ends; dispose moves the focus', () => {
+  const dom = headerMenu({ width: 532, needed: 500 }), modes = [];
+  const read = dom.nav.getBoundingClientRect;
+  dom.nav.getBoundingClientRect = () => { modes.push(dom.header.dataset.measure); return read(); };
+  const dispose = mountHeaderMenu(dom.root);
+  assert.deepEqual(modes, ['row', 'space'], 'one row, then across the content box');
+  assert.deepEqual(dom.state(), [true, undefined, 'false'], '500 px of links fit a 500 px content box');
+  assert.equal('measure' in dom.header.dataset, false);
+  dom.layout.needed = 500.25; dom.resize(532);
+  assert.deepEqual(dom.state(), [false, 'closed', 'false'], 'a quarter pixel wraps');
+  dom.button.focus();
+  dispose();
+  assert.equal(dom.document.activeElement, dom.link, 'a focused Menu button hands the focus to the first link');
+  assert.deepEqual(dom.link.focusOptions, { preventScroll: true });
+});
+
+test('a header without a Menu button or navigation mounts nothing', () => {
+  const dom = headerMenu();
+  const root = { ownerDocument: dom.document, querySelector: () => null };
+  assert.equal(typeof mountHeaderMenu(root), 'function');
+  assert.equal(dom.observers.length, 0);
+});
+
+test('start-up mounts the header menu; its CSS keeps closed links as an invisible box and measures two ways', async () => {
+  assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /\bmountHeaderMenu\(root\);/);
+  const sheet = await loadStylesheet();
+  const base = '.header-content nav', closed = [base, '.header-content[data-menu] > nav', '.header-content[data-menu="closed"] > nav'];
+  await expectStyle(assert, sheet, closed.slice(0, 2), 'flex-basis', '100%');
+  // Closed: out of flow at the right edge, one row wide, no height, invisible (no focus, no accessibility tree).
+  for (const [property, value] of [['position', 'absolute'], ['width', 'max-content'], ['max-width', 'none'], ['height', '0'],
+    ['overflow', 'hidden'], ['visibility', 'hidden'], ['display', 'flex'], ['inset-inline-end', '0'], ['inset-block-start', '0']]) {
+    await expectStyle(assert, sheet, closed, property, value);
+  }
+  await expectStyle(assert, sheet, '.header-content', 'position', 'relative');
+  // Measure modes, from any state: one row, then across the content box.
+  const measure = mode => [...closed, '.header-content[data-measure] > nav', `.header-content[data-measure="${mode}"] > nav`];
+  for (const mode of ['row', 'space']) {
+    await expectStyle(assert, sheet, measure(mode), 'position', 'static');
+    await expectStyle(assert, sheet, measure(mode), 'display', 'flex');
+  }
+  for (const [property, value] of [['flex', 'none'], ['flex-wrap', 'nowrap'], ['width', 'max-content'], ['max-width', 'none']]) {
+    await expectStyle(assert, sheet, measure('row'), property, value);
+  }
+  for (const [property, value] of [['flex', '0 0 100%'], ['width', 'auto'], ['min-width', '0'], ['max-width', 'none']]) {
+    await expectStyle(assert, sheet, measure('space'), property, value);
+  }
+  await expectStyle(assert, sheet, ['.header-tools', '.header-content[data-measure="row"] .header-tools'], 'flex-wrap', 'nowrap');
+  await expectStyle(assert, sheet, '.menu-button', 'margin-left', 'auto');
 });

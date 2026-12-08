@@ -6,6 +6,7 @@ This page explains the behaviour of the native screens at `/app/` that the scree
 
 - If the SQL server label cannot be read, the header shows **Server unavailable** and the page works on without it.
 - If the settings cannot be read, the page offers **Retry settings** and never guesses defaults.
+- Where the header links, server label, display timezone and theme choice would wrap below a second header row (a narrow screen, larger text or a long server label), a **Menu** button beside **SSIS Dashboard** shows and hides them; Escape on the button or inside the open menu closes it and returns the focus to **Menu**.
 - The theme and the standalone History chart's open or closed state are the only preferences kept in the browser, and neither holds catalog data.
 
 ## Overview

@@ -33,10 +33,11 @@ test('production targets Baseline 2025 browsers without a modulepreload polyfill
   assert.equal(config.build.modulePreload.polyfill, false);
   const output = new URL('../../dashboard/static/app/', import.meta.url);
   const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
-  // The polyfill's distinctive part watches for preload links with a MutationObserver, which the app never uses;
-  // Vite's own preload helper for a future lazy chunk may still mention modulepreload, so that word is allowed.
+  // The polyfill's distinctive part reads the page's existing preload links (link[rel="modulepreload"]) before
+  // watching for new ones. The header menu's own MutationObserver and Vite's preload helper for a future lazy chunk,
+  // which may mention modulepreload, are allowed.
   for (const chunk of Object.values(manifest).filter(chunk => chunk.file.endsWith('.js'))) {
-    assert.doesNotMatch(await readFile(new URL(chunk.file, output), 'utf8'), /MutationObserver/, chunk.file);
+    assert.doesNotMatch(await readFile(new URL(chunk.file, output), 'utf8'), /link\[rel=\W?modulepreload/, chunk.file);
   }
   assert.doesNotMatch(await readFile(new URL('../src/main.js', import.meta.url), 'utf8'), /modulepreload-polyfill/);
 });

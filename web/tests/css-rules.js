@@ -104,8 +104,8 @@ function withoutComments(code) {
 }
 
 // Rules in source order: { context: [at-rule preludes], media, selectors: [{ text, aliases, specificity }], declarations }.
-// Only @media and @keyframes blocks are modelled; any statement at-rule (@layer x;, @import) or other block
-// at-rule (@layer, @supports, @container) throws, as it would change the cascade the lookups assume.
+// Only @media, @container and @keyframes blocks are modelled; any statement at-rule (@layer x;, @import) or other
+// block at-rule (@layer, @supports) throws, as it would change the cascade the lookups assume.
 function parse(code) {
   const rules = [], context = [];
   let index = 0, start = 0;
@@ -118,7 +118,7 @@ function parse(code) {
     if (character !== '{') { index += 1; continue; }
     const prelude = code.slice(start, index).trim();
     if (prelude.startsWith('@')) {
-      if (!/^@(media|keyframes)\s/.test(prelude)) throw new Error(`Unsupported at-rule: ${prelude}`);
+      if (!/^@(media|container|keyframes)\s/.test(prelude)) throw new Error(`Unsupported at-rule: ${prelude}`);
       context.push(prelude);
       start = index += 1;
       continue;
@@ -137,33 +137,44 @@ function parse(code) {
   return rules;
 }
 
-// Whether an at-rule context holds for a viewport width in CSS pixels (optional) and a set of enabled feature
-// conditions such as `(forced-colors: active)`, each condition of each @media judged on its own. A media-query
-// rem is the browser's initial font size: 16 px by default, which the tests assume. A width condition without a
-// width, or a feature condition that is not enabled, does not hold. Syntax this evaluator does not understand
-// throws instead of being skipped.
-function holds(context, width, features) {
-  const px = text => {
-    const match = text.match(/^([\d.]+)(rem|px)$/);
-    if (!match) throw new Error(`Unsupported length: ${text}`);
-    return Number(match[1]) * (match[2] === 'rem' ? 16 : 1);
-  };
+// Whether an at-rule context holds for a viewport width in CSS pixels (optional), a set of enabled feature
+// conditions such as `(forced-colors: active)` and a query container's content width in CSS pixels (optional), each
+// condition of each @media or @container judged on its own. A media-query rem is the browser's initial font size,
+// 16 px by default; a container-query rem is the root font size, 15 px (93.75%); the tests assume both. Only
+// unnamed width container queries are modelled. A width condition without a width, or a feature condition that is
+// not enabled, does not hold. Syntax this evaluator does not understand throws instead of being skipped.
+function holds(context, width, features, container) {
   const compare = (left, operator, right) => ({ '<': left < right, '<=': left <= right, '>': left > right, '>=': left >= right })[operator];
-  return context.every(prelude => {
-    if (!prelude.startsWith('@media ')) throw new Error(`Unsupported at-rule in a width lookup: ${prelude}`);
-    const query = prelude.slice(7);
-    if (/(^|\s)(not|or|only)\s|,/.test(query)) throw new Error(`Unsupported media query: ${prelude}`);
-    return query.split(/\s+and\s+/).every(part => {
+  const query = (prelude, text, size, rem, feature) => {
+    // A length, or a calc() sum of lengths such as calc(36rem + 2px).
+    const px = length => {
+      const sum = length.match(/^calc\((.*)\)$/)?.[1].split(/\s+\+\s+/) ?? [length];
+      return sum.reduce((total, part) => {
+        if (part === '0') return total;
+        const match = part.match(/^([\d.]+)(rem|px)$/);
+        if (!match) throw new Error(`Unsupported length: ${length}`);
+        return total + Number(match[1]) * (match[2] === 'rem' ? rem : 1);
+      }, 0);
+    };
+    if (/(^|\s)(not|or|only)\s|,/.test(text)) throw new Error(`Unsupported query: ${prelude}`);
+    return text.split(/\s+and\s+/).every(part => {
       const condition = part.match(/^\((.*)\)$/)?.[1];
-      if (condition === undefined) throw new Error(`Unsupported media query: ${prelude}`);
-      if (!/\bwidth\b/.test(condition)) return features.has(part);
-      if (width === undefined) return false;
+      if (condition === undefined) throw new Error(`Unsupported query: ${prelude}`);
+      if (!/\bwidth\b/.test(condition)) return feature(part);
+      if (size === undefined) return false;
       const terms = condition.split(/\s*(<=|>=|<|>)\s*/);
-      if (terms.length === 3 && terms[0] === 'width') return compare(width, terms[1], px(terms[2]));
-      if (terms.length === 3 && terms[2] === 'width') return compare(px(terms[0]), terms[1], width);
-      if (terms.length === 5 && terms[2] === 'width') return compare(px(terms[0]), terms[1], width) && compare(width, terms[3], px(terms[4]));
+      if (terms.length === 3 && terms[0] === 'width') return compare(size, terms[1], px(terms[2]));
+      if (terms.length === 3 && terms[2] === 'width') return compare(px(terms[0]), terms[1], size);
+      if (terms.length === 5 && terms[2] === 'width') return compare(px(terms[0]), terms[1], size) && compare(size, terms[3], px(terms[4]));
       throw new Error(`Unsupported width condition: ${condition}`);
     });
+  };
+  return context.every(prelude => {
+    if (prelude.startsWith('@media ')) return query(prelude, prelude.slice(7), width, 16, part => features.has(part));
+    if (prelude.startsWith('@container (')) {
+      return query(prelude, prelude.slice(11), container, 15, () => { throw new Error(`Unsupported container query: ${prelude}`); });
+    }
+    throw new Error(`Unsupported at-rule in a width lookup: ${prelude}`);
   });
 }
 
@@ -213,11 +224,12 @@ export async function stylesheet(source = readFileSync(stylesheetPath, 'utf8')) 
   const media = async text => parse(await print(`@media ${text} { x { --probe: 0 } }`))[0].media;
   const value = async (property, text) => parse(await print(`x { ${property}: ${text} }`))[0].declarations[0].value;
   // Rules in scope: the top level always; with `width`, also the media rules that hold at that viewport width;
-  // with `media`, also the rules under that feature condition (forced colours, for example). Both may be given.
+  // with `media`, also the rules under that feature condition (forced colours, for example); with `container`, also
+  // the container rules that hold for a query container of that content width. Any of them may be given.
   async function scoped(options = {}) {
     // `media` names one enabled feature condition; its printed form ("@media (…)") gives the condition text.
     const features = new Set(options.media === undefined ? [] : [(await media(options.media)).slice(7)]);
-    return rules.filter(rule => holds(rule.context, options.width, features));
+    return rules.filter(rule => holds(rule.context, options.width, features, options.container));
   }
   return {
     rules,
