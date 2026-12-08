@@ -119,13 +119,13 @@
             <div class="summary-grid">
                 {% for key, label in [('total', 'Total'), ('running', 'Running'), ('succeeded', 'Succeeded'), ('failed', 'Failed'), ('other', 'Other')] %}
                 <a class="summary-card" data-status-card="{{ key }}" data-selection-link aria-disabled="true"{% if key == 'other' %} hidden{% elif key == 'failed' %} title="Failed or ended unexpectedly"{% endif %}>
-                    <strong data-count="{{ key }}" data-empty="true"><span class="visually-hidden">Not loaded</span></strong><span class="metric-{{ key }}">{{ label }}</span>
+                    <strong data-count="{{ key }}" data-empty="true"><span class="visually-hidden">Not loaded</span></strong><span{% if key != 'total' %} class="metric-{{ key }}"{% endif %}>{{ label }}</span>
                 </a>
                 {% endfor %}
             </div>
         </section>
         <section class="executions panel" aria-labelledby="executions-heading">
-            <div class="table-toolbar executions-toolbar">
+            <div class="table-toolbar" data-executions-toolbar>
                 <h2 id="executions-heading">Executions</h2>
                 <div class="toolbar-meta"><span class="inline-notice" data-order-notice role="status"></span><span class="inline-notice" data-page-notice role="status"></span><p class="inline-status" data-executions-status role="status"></p><button type="button" class="button-quiet" data-list-retry hidden>Retry</button></div>
                 <button type="button" data-timeline-toggle disabled aria-expanded="false" aria-controls="creation-timeline">Timeline</button>
@@ -149,7 +149,7 @@
                 </div>
                 <div class="chart-frame">
                     <div class="chart-y-axis" data-timeline-y-axis aria-label="Execution count scale"></div>
-                    <svg class="timeline-chart" data-timeline-chart data-selection-action tabindex="-1" viewBox="0 0 1000 170" preserveAspectRatio="none" role="listbox" aria-orientation="horizontal" aria-label="Created executions by current outcome, earliest to latest"></svg>
+                    <svg data-timeline-chart data-selection-action tabindex="-1" viewBox="0 0 1000 170" preserveAspectRatio="none" role="listbox" aria-orientation="horizontal" aria-label="Created executions by current outcome, earliest to latest"></svg>
                     <div class="chart-x-axis" data-timeline-x-axis aria-label="Calendar bucket starts"></div>
                     <span class="chart-axis-caption">Created time →</span><span class="visually-hidden" data-timeline-scale></span>
                 </div>

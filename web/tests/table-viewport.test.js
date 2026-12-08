@@ -83,7 +83,7 @@ const page = () => ({ data: [], meta: { generated_at: wireTime } });
 
 test('B3 viewport: a header below the viewport is revealed, and non-sticky headers visible at zero stay put', async () => {
   const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
-  const toolbar = dom.root.querySelector('.executions-toolbar');
+  const toolbar = dom.root.querySelector('[data-executions-toolbar]');
   const measured = geometry(dom.window, table, dom.scroll, toolbar);
   const viewport = mountTableViewport(table, dom.scroll, toolbar);
   toolbar.style.position = 'static';
@@ -103,7 +103,7 @@ test('B3 viewport: a header below the viewport is revealed, and non-sticky heade
 test('B3 a deferred reveal is cancelled by a subsequent load, restore, selection or disposal', async () => {
   for (const cancel of ['load', 'restore', 'selection', 'dispose']) {
     const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
-    const toolbar = dom.root.querySelector('.executions-toolbar');
+    const toolbar = dom.root.querySelector('[data-executions-toolbar]');
     const measured = geometry(dom.window, table, dom.scroll, toolbar);
     const viewport = mountTableViewport(table, dom.scroll, toolbar);
     viewport.update(page(), { busy: false });

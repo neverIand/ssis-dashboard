@@ -86,7 +86,7 @@ for (const [label, path] of [['source', '../src/theme-init.js'], ['packaged', '.
 
 test('the Baseline 2025 browser notice becomes visible when theme-init.js flags the browser', async () => {
   const html = readFileSync(new URL('../../dashboard/templates/app/base.html', import.meta.url), 'utf8');
-  assert.match(html, /<p class="browser-notice" data-browser-notice hidden>[^<]*143[^<]*146[^<]*26\.2[^<]*<\/p>/);
+  assert.match(html, /<p data-browser-notice hidden>[^<]*143[^<]*146[^<]*26\.2[^<]*<\/p>/);
   // The global [hidden] rule is !important, so the notice rule must be too.
   const sheet = await loadStylesheet();
   await expectStyle(assert, sheet, '[hidden]', 'display', 'none !important');

@@ -29,7 +29,7 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
   const pollStatus = root.querySelector('[data-poll-status]');
   const scroll = table.parentElement;
   const reserveSpace = reserveLoadingSpace(scroll);
-  const viewport = mountTableViewport(table, scroll, root.querySelector('.executions-toolbar'));
+  const viewport = mountTableViewport(table, scroll, root.querySelector('[data-executions-toolbar]'));
   const rows = new Map();
   const cards = Object.fromEntries(['total', 'running', 'succeeded', 'failed', 'other']
     .map((key) => [key, root.querySelector(`[data-count="${key}"]`)]));

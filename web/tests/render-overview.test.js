@@ -701,7 +701,7 @@ function geometry(window, table, scroll, toolbar) {
 }
 function overview(t) {
   const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
-  const measured = geometry(dom.window, table, dom.scroll, dom.root.querySelector('.executions-toolbar'));
+  const measured = geometry(dom.window, table, dom.scroll, dom.root.querySelector('[data-executions-toolbar]'));
   let held = null;
   const reads = [];
   const view = mountOverview(dom.root, { metadata: timelineMetadata(), appBase: '/app/',

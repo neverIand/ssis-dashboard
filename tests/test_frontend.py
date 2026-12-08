@@ -148,6 +148,7 @@ class FrontendShellTests(unittest.TestCase):
                        'disabled aria-describedby="app-status"', 'scope="col"',
                        'Creation timeline', 'data-timeline-toggle disabled', 'data-timeline-panel aria-label="Creation timeline" hidden',
                        'data-timeline-chart', 'data-timeline-table', 'Selected bucket values', 'Data table',
+                       'class="table-toolbar" data-executions-toolbar',
                        'About timeline counts', 'Edge buckets include only the selected range.']:
             self.assertIn(markup, html)
         references = re.findall(r'(?:href|src)="([^"]+)"', html)

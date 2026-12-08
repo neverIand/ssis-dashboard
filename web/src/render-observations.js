@@ -33,7 +33,7 @@ export function mountObservationTable(root, { metadata, actions, resource = 'exe
       const packageName = element('span', undefined, 'cell-detail');
       const id = child ? element('dd') : null;
       const source = element('dd'), sourceType = element('dd'), callPath = element('span', undefined, 'cell-detail call-path');
-      cells[columns.name].className = child ? 'observation-name package-call' : 'observation-name';
+      cells[columns.name].className = 'observation-name';
       cells[columns.name].append(name);
       const paths = element('details', undefined, 'row-disclosure'), summary = element('summary');
       summary.append(element('span', child ? 'Details' : 'Paths', 'visually-hidden'));
@@ -52,7 +52,7 @@ export function mountObservationTable(root, { metadata, actions, resource = 'exe
       if (child) cells[0].append(paths, callPath);
       else cells[1].append(paths, packageName);
       const times = { started_at: cells[columns.started_at], ended_at: cells[columns.ended_at] };
-      cells[columns.state].append(element('span', undefined, child ? 'observation-state' : 'result-badge'));
+      cells[columns.state].append(element('span', undefined, child ? '' : 'result-badge'));
       row.append(...cells);
       record = {
         node: row,

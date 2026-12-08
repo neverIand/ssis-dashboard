@@ -99,7 +99,7 @@ export function overviewDOM() {
   const scroll = new Node(document, 'div'), table = new Node(document, 'table'), body = new Node(document, 'tbody');
   const toolbar = new Node(document, 'div'), head = new Node(document, 'thead');
   root.append(toolbar, scroll);
-  elements.set('.executions-toolbar', toolbar);
+  elements.set('[data-executions-toolbar]', toolbar);
   toolbar.append(...['executions-status', 'list-retry', 'executions-previous', 'executions-next', 'executions-latest']
     .map(key => elements.get(`[data-${key}]`)));
   scroll.append(table);
