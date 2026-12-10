@@ -394,6 +394,8 @@ At `5f1fbd0`, Overview and History on `page_probe.py` with a 5 s fake-catalog de
 - 20 changes: 20 frames and 20 reads per page; change to frame p95 4.76 s; change to refresh p95 5.06 s (Overview) and 4.82 s (History).
 - Transport: opening frame 5–13 ms after the source; heartbeats 15.001–15.017 s; normal end at 300.007 s and reconnect 1.011 s later; calibration 5 min after the last full read; slot released 0.01–0.25 s after the response closed for the ten streams with a logged close (lifetime, `stale`, a cut after a frame, a probe's shutdown, a page closing its source); after the cut before a blank line it was back 14 ms after the page saw the error.
 
+- Initial loads: P5.3f left them at 41,156 / 45,031 / 36,995 B. That is +3,936 / +4,043 / +3,914 B over the [1 December figures](#page-load-baseline), within 65,536 B.
+
 Evidence: `.local/reports/frontend/20261203-p53f1-recovery/`.
 
 ### P5.3d client stream: 3 December 2026
@@ -414,7 +416,7 @@ At `0044fa6` on connection-local sources of 2,000, 20,000 and 100,000 executions
 - Seeds (budget 4): 992 pages at 100,000 (slowest 88 ms); with 256 carried gaps 1,504 pages. Its slowest sample was 211 ms against the 200 ms target in the first run (which kept only minimum, median and maximum) and 69 ms in the follow-up, where all 30 samples stayed under 200 ms.
 - Soak: 30 minutes against the local SSISDB, one seed (80 ms) and 359 polls without error (p95 20.8 ms).
 
-Both worst cases exceeded the first page caps (2,000 and 1,500) but not the time targets; on 7 December the user raised the caps to 2,200 and 1,600 and kept the time targets. NOT RUN: a busy or 100,000-execution real catalog, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`.
+Both worst cases exceeded the first page caps (2,000 and 1,500). The poll case met its 100 ms target. The seed case exceeded 200 ms at least once in the first run (211 ms) and met it in all 30 samples of the follow-up. On 7 December the user raised the caps to 2,200 and 1,600 and kept the time targets. NOT RUN: a busy or 100,000-execution real catalog, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`.
 
 ### P5.3c stream budgets: 3 December 2026
 

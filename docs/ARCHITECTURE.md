@@ -166,7 +166,7 @@ Each page's status label shares the title row with Refresh and Pause and shows a
 
 ### Budgets
 
-Approved by the user on 2 December 2026; measured on the development server ([results](ACCEPTANCE.md#recorded-results)). Production values are set on the chosen server and proxy under the hosting hold.
+Approved by the user on 2 December 2026, with the detector page caps (budgets 3 and 4) raised on 7 December; measured on the development server ([results](ACCEPTANCE.md#recorded-results)). Production values are set on the chosen server and proxy under the hosting hold.
 
 | # | Budget | Value |
 | --- | --- | --- |
