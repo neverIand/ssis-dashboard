@@ -32,7 +32,7 @@ The legacy adapter stays beside the API until the native screens replace it. The
 
 ## SQL and resources
 
-- Ordinary sorts seek and select the bounded page before metadata, logging and event enrichment. Global calculated sorts may compute keys over the whole cohort, with narrow working rows where measured.
+- Ordinary sorts seek and select the bounded page before metadata, logging and event enrichment. Global calculated sorts may compute keys over the whole cohort, with narrow working rows where measured. The warning/error sorts count a cohort holding at most a third of the catalog's visible executions by key lookups, and a larger one with a single recompiled statement that usually scans the message tables once.
 - Event aggregation stays isolated from unrelated joins. Page-bounded event counts use a pre-created count table and `OPTION (FORCE ORDER, LOOP JOIN)`, which rules out the measured merge join that scanned the whole message table once per page row; it does not rule out every scan, so recheck the plan when the SQL or the volume changes ([study](ACCEPTANCE.md#event-count-sql-study-4-december-2026)).
 - A bounded result does not bound source scans, permission checks or history growth. Validate scans, rows, logical/LOB reads, spills, compilation, response size and elapsed time under representative identities ([workload protocol](ACCEPTANCE.md#workload-protocol)). Keep verified reductions in work despite noisy small-catalog timing unless they cause a material regression or disproportionate complexity.
 - Use `RECOMPILE` only where measured plans justify it. Never modify system indexes, use internal-table permission shortcuts, `NOLOCK` or a result cache that hides work.

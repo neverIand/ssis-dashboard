@@ -51,17 +51,45 @@ END;
 
 IF @sort IN (N'warning_count', N'error_count')
 BEGIN
-    SELECT c.execution_id,
-           SUM(CASE WHEN m.event_name = N'OnWarning' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS warning_count,
-           SUM(CASE WHEN m.event_name = N'OnError' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS error_count
-    INTO #execution_counts
-    FROM #execution_cohort AS c
-    LEFT JOIN catalog.event_messages AS m ON m.operation_id = c.execution_id AND m.event_name IN (N'OnWarning', N'OnError')
-    GROUP BY c.execution_id
-    OPTION (RECOMPILE, FORCE ORDER);
+    -- No one plan suits every cohort when counting each cohort row's messages. Key lookups cost about three reads
+    -- per cohort message. The statement below the ELSE usually scanned the message tables once, reading every
+    -- message in the catalog, visible or not; on small cohorts it sometimes scanned them once per cohort row:
+    -- seconds, and past the query timeout for a per-grant reader. Lookups run while the cohort holds at most a
+    -- third of the visible executions; the count stops once it has found three cohorts' worth. It ignores the
+    -- fence and the window, as the scan does: a historical or filtered cohort is small beside newer executions.
+    -- The choice changes only the plan, never the rows. Larger cohorts keep the previous statement unchanged:
+    -- inserting into a pre-created table there moved a per-grant reader's permission check onto every message
+    -- row. See docs/ACCEPTANCE.md, cohort-wide warning/error sorts.
+    DECLARE @lookup_limit bigint = 3 * (SELECT COUNT_BIG(*) FROM #execution_cohort);
+    IF (SELECT COUNT_BIG(*) FROM (SELECT TOP (@lookup_limit) e.execution_id FROM catalog.executions AS e) AS visible)
+       >= @lookup_limit
+    BEGIN
+        SELECT c.execution_id,
+               SUM(CASE WHEN m.event_name = N'OnWarning' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS warning_count,
+               SUM(CASE WHEN m.event_name = N'OnError' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS error_count
+        INTO #cohort_lookup_counts
+        FROM #execution_cohort AS c
+        LEFT JOIN catalog.event_messages AS m ON m.operation_id = c.execution_id AND m.event_name IN (N'OnWarning', N'OnError')
+        GROUP BY c.execution_id
+        OPTION (FORCE ORDER, LOOP JOIN);
 
-    UPDATE c SET warning_count = recorded.warning_count, error_count = recorded.error_count
-    FROM #execution_cohort AS c INNER JOIN #execution_counts AS recorded ON recorded.execution_id = c.execution_id;
+        UPDATE c SET warning_count = recorded.warning_count, error_count = recorded.error_count
+        FROM #execution_cohort AS c INNER JOIN #cohort_lookup_counts AS recorded ON recorded.execution_id = c.execution_id;
+    END
+    ELSE
+    BEGIN
+        SELECT c.execution_id,
+               SUM(CASE WHEN m.event_name = N'OnWarning' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS warning_count,
+               SUM(CASE WHEN m.event_name = N'OnError' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS error_count
+        INTO #execution_counts
+        FROM #execution_cohort AS c
+        LEFT JOIN catalog.event_messages AS m ON m.operation_id = c.execution_id AND m.event_name IN (N'OnWarning', N'OnError')
+        GROUP BY c.execution_id
+        OPTION (RECOMPILE, FORCE ORDER);
+
+        UPDATE c SET warning_count = recorded.warning_count, error_count = recorded.error_count
+        FROM #execution_cohort AS c INNER JOIN #execution_counts AS recorded ON recorded.execution_id = c.execution_id;
+    END;
 END;
 
 WITH keyed AS (

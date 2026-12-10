@@ -27,7 +27,7 @@ Current office environment (9 December 2026): Windows 11 Enterprise 25H2, Python
 4. **A long-running execution:** current-page change highlight (O10), elapsed/typical duration and expected end with estimates enabled, a later Overview page (R-01), and a natural status change during a read (N-01, NOT RUN unless observed). When it ends, check the open detail's refresh and focus: a focused Pause hands focus to Refresh. Do not start a shared package to obtain it.
 5. **Retained-document return:** [CACHE-01](#cache-01-retained-document-return).
 6. **Accessibility:** held for one accessibility batch (high contrast, reduced motion, screen reader including N-10).
-7. **SQL performance pass screens:** default and other sorts, continuation pages, exact and multi-package pattern History, and the roughly 10-month, 50-row next page with its SQL reads and compilation ([progress](PROGRESS.md#next-actions)). Record SSISDB's compatibility level, its automatic statistics settings (`is_auto_update_stats_on`, `is_auto_update_stats_async_on` in `sys.databases`) and `no_recompute` on the message tables' statistics (`sys.stats`), and note the first page's latency and reads for a real reader: [plan reuse](#plan-reuse-as-messages-grow-10-december-2026) relies on synchronous automatic updates.
+7. **SQL performance pass screens:** default and other sorts, first and continuation pages of the warning and error sorts over a narrow, a wide and a months-old range with the per-grant and a role-based reader, cold and warm, continuation pages, exact and multi-package pattern History, and the roughly 10-month, 50-row next page with its SQL reads and compilation ([progress](PROGRESS.md#next-actions)). Record SSISDB's compatibility level, its automatic statistics settings (`is_auto_update_stats_on`, `is_auto_update_stats_async_on` in `sys.databases`) and `no_recompute` on the message tables' statistics (`sys.stats`), and note the first page's latency and reads for a real reader: [plan reuse](#plan-reuse-as-messages-grow-10-december-2026) relies on synchronous automatic updates.
 
 ## Browser procedures
 
@@ -232,6 +232,29 @@ python -B tools/stream_latency.py --config path/to/dashboard.cfg [--days N]
 
 Each record keeps its date, candidate, key figures, limits and evidence path. Timings are local observations, not targets, unless a record says otherwise.
 
+### Cohort-wide warning/error sorts: 10 December 2026
+
+At `af42a98`, with the rolled-back synthetic method of the [event-count study](#event-count-sql-study-4-december-2026). Each fixture is a cohort of window executions plus older executions outside the window, all granted to the per-grant reader. The first page of `sort=warning_count` (and `error_count` ascending) was compared across HEAD and candidates, under both identities, with rows required equal.
+
+- **Cost followed the catalog:** with the cohort fixed at 150 executions × 200 messages, adding 300,000 older messages raised the single scan's `event_messages` reads from 1,823 to 18,538. The administrator went from 401 to 1,344 ms and the reader from 718 to 2,157 ms.
+- **The optimizer's choice was unstable on small cohorts:** it sometimes scanned the messages once per cohort row. That took 4.4–6.4 s (administrator) for 15 executions in a 300,000-message catalog, and 21–31 s (reader) for 60. A 10% window took the reader 38–55 s in three runs and 2.9 s in a fourth; in the final A/B HEAD read the same 94,003 message pages there as the lookups, with no scans, and the time went to the reader's permission check (105,104 `sysowners` reads against 14,879 with the change). The 2.9 s run used one scan.
+- **Key lookups** (`FORCE ORDER, LOOP JOIN`) cost about three reads per cohort message. With uniform message density they beat the scan up to a 25% cohort share and lost from 50%: 5.5 s against 2.1 s (administrator) and 13.1 s against 2.6 s (reader) when the cohort was the whole catalog. `HASH JOIN` alone has no plan; `HASH JOIN, LOOP JOIN` still scanned per row.
+- **Change:** lookups run while the cohort holds at most a third of the visible executions, counted up to three cohorts' worth. The count ignores the window and the fence (the cohort's own highest ID), as the scan does, so a historical or filtered cohort is measured against newer executions too. Larger cohorts keep the shipped `SELECT INTO … OPTION (RECOMPILE, FORCE ORDER)`, which chose a single scan in these runs; its hints guarantee neither. The one-third threshold is provisional, between the measured 25% and 50% points. Inserting into a pre-created table there moved the reader's permission check onto every message row: 372 s at 50%.
+
+  | Fixture | Administrator: HEAD / new | Reader: HEAD / new |
+  | --- | --- | --- |
+  | 15 executions + 300,000 older messages | 4,780 / 318 ms | 6,167 / 1,147 ms |
+  | 60 executions + 300,000 older messages | 1,143 / 157 ms | 28,240 / 805 ms |
+  | 10% of a uniform 300,000-message catalog | 1,169 / 350 ms | 38,098 / 1,612 ms |
+  | 50% of the same catalog | 1,211 / 1,291 ms | 2,943 / 3,469 ms |
+  | The whole catalog (150 × 2,000) | 1,158 / 1,157 ms | 1,259 / 1,291 ms |
+
+  These runs had the fence in the count. Rerunning without it, three fixtures gave equal rows and the same branches. The reader's 60-execution and 10% cases took 0.65 and 1.6 s, and the 50% penalty was 308 ms. The final A/B used `warning_count` descending; `error_count` ascending was compared once per fixture against an earlier form of the change, with equal rows.
+
+- **Cost of the rule:** the reader pays the view's permission check for each counted execution, about 0.3 ms each (451 ms for 1,537). That is the +0.5 s (+18%) at 50% (+0.3 s in the rerun), with identical message reads. Execution share stands in for message share, so uneven density can choose the slower of the two plans. For example, 38% of executions holding 9% of the messages took the fallback (about 1.2 s, against 0.37 s with lookups); sparse grants can do the same for a small cohort. If the wide-range cost shows in the office, benchmark skipping the count above a measured cohort size.
+
+Native execution-query tests cover both branches against an independent control, including a one-third boundary case over two pages in both directions that asserts which branch ran. NOT RUN: the office catalog (first and continuation pages under per-grant and role-based readers, cold and warm, with reads and compilation, and a historical window with many newer executions), reader operator plans and rows read, sparse grants, SQL Server 2016–2019, many principals, other densities between 25% and 50%, catalogs with very many lightly logged executions, and concurrent writes. Codex accepted with changes, applied. Evidence: `.local/reports/backend/20261210-cohort-sorts/`.
+
 ### Plan reuse as messages grow: 10 December 2026
 
 At `1f6932b`, with the rolled-back synthetic method of the [event-count study](#event-count-sql-study-4-december-2026) on the local SQL Server 2022 (compatibility level 160; automatic statistics update on and synchronous). Seven cases were each compiled on a small catalog (2,315 messages and 150 added executions), once by the administrator and once by the per-grant reader: the ID page, the ordered page by `created_at`, and the `duration_seconds` and `logging_level` page counts (51 rows each); exact History (13 rows) and three-package pattern History (37 rows); and detail counts. Messages were then added in steps to 0.5, 0.95 and 1.05 of the automatic statistics threshold of `operation_messages`, then 0.95 of the next one, then 20,000 and 100,000 more. At each step the cached entries ran beside fresh entries compiled by each identity. Messages went either to every added execution or only to executions outside the measured page. The reader sees only granted executions, so its ordered and `logging_level` pages differed from the administrator's; both pages were kept free of added messages.
@@ -280,7 +303,7 @@ At `dfc8fec`, with synthetic executions, messages and per-operation grants inser
   | History, exact package (13 rows) | 113.4 / 114.0 ms | 84.3 / 84.3 ms | 60.3 ms |
   | Summary | 36.3 / 36.1 ms | 37.0 / 36.8 ms | 9.5 ms |
 
-NOT RUN: office attribution by statement, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, the cohort-wide warning/error sorts, pattern History in the office, and the screens. Detail counts: [next record](#detail-event-counts-5-december-2026). Evidence: `.local/reports/backend/20261204-sql-perf/`; reviews `.local/reports/reviews/20261204-sql-perf-sol/` and `20261204-sql-perf-branch-sol/`.
+NOT RUN: office attribution by statement, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, pattern History in the office, and the screens. The cohort-wide warning/error sorts: [later record](#cohort-wide-warningerror-sorts-10-december-2026). Detail counts: [next record](#detail-event-counts-5-december-2026). Evidence: `.local/reports/backend/20261204-sql-perf/`; reviews `.local/reports/reviews/20261204-sql-perf-sol/` and `20261204-sql-perf-branch-sol/`.
 
 ### Detail event counts: 5 December 2026
 

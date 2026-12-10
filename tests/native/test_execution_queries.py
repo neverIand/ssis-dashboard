@@ -62,18 +62,19 @@ class ExecutionSQLTests(unittest.TestCase):
 
     def rows(self, sql, parameters=()):
         self.cursor.execute(sql, tuple(pyodbc.BinaryNull if p is None else p for p in parameters))
+        self.messages = ' '.join(str(message[1]) for message in self.cursor.messages)
         names = [c[0] for c in self.cursor.description]
         return [dict(zip(names, row)) for row in self.cursor.fetchall()]
 
-    def page(self, sort, direction, *, last=None, seek=None, selection=None):
+    def page(self, sort, direction, *, last=None, seek=None, selection=None, upper=9007199254740993, tables=None):
         # Query-local objects are discarded between batches; source fixtures stay.
-        self.cursor.execute('DROP TABLE IF EXISTS #execution_page, #execution_cohort, #page_counts, #execution_counts;')
+        self.cursor.execute('DROP TABLE IF EXISTS #execution_page, #execution_cohort, #page_counts, #execution_counts, #cohort_lookup_counts;')
         while self.cursor.nextset():
             pass
         parameters = ['2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z', *([None]*14)]
         for index, value in (selection or {}).items():
             parameters[index] = value
-        parameters += [51, 9007199254740993, last, int(direction == 'desc')]
+        parameters += [51, upper, last, int(direction == 'desc')]
         resource = ('api-executions-page.sql' if sort == 'execution_id' else
                     'api-executions-sort.sql' if sort in CALCULATED_SORTS else 'api-executions-ordered-page.sql')
         if sort != 'execution_id':
@@ -84,11 +85,20 @@ class ExecutionSQLTests(unittest.TestCase):
                                ('catalog.execution_parameter_values', '#sample_parameters')):
             sql = sql.replace(source, target)
         self.assertNotIn('catalog.', sql)
-        result = self.rows(sql, parameters)
+        if tables is not None:
+            # STATISTICS IO names every table a batch read, including its own temporary tables.
+            self.cursor.execute('SET STATISTICS IO ON;')
+        try:
+            result = self.rows(sql, parameters)
+        finally:
+            if tables is not None:
+                self.cursor.execute('SET STATISTICS IO OFF;')
+        if tables is not None:
+            tables.update(name for name in ('#cohort_lookup_counts', '#execution_counts') if name in self.messages)
         self.assertLessEqual(len(result), 51)
         return result
 
-    def compare_chain(self, sort, direction, *, selection=None, where=''):
+    def compare_chain(self, sort, direction, *, selection=None, where='', upper=9007199254740993, tables=None):
         order = []
         for key in KEYS[sort]:
             order += [f'CASE WHEN {key} IS NULL THEN 1 ELSE 0 END', f'{key} {direction}']
@@ -97,7 +107,7 @@ class ExecutionSQLTests(unittest.TestCase):
         expected = self.rows(CONTROL.format(where=where, order=','.join(order)))
         actual, last, seek = [], None, None
         for _ in range(10):
-            rows = self.page(sort, direction, last=last, seek=seek, selection=selection)
+            rows = self.page(sort, direction, last=last, seek=seek, selection=selection, upper=upper, tables=tables)
             page = rows[:50]
             actual.extend(page)
             if len(rows) <= 50:
@@ -130,6 +140,27 @@ class ExecutionSQLTests(unittest.TestCase):
             for selection, where in cases:
                 with self.subTest(sort=sort, selection=selection):
                     self.compare_chain(sort, 'desc', selection=selection, where=where)
+
+    def test_warning_sorts_count_by_lookups_up_to_a_third_of_visible_executions(self):
+        # Project P1 holds 86 of the 258 executions, the out-of-window row included: exactly a third, so its
+        # counts use key lookups. Without that row 257 remain beside the same 86-row cohort, which takes the
+        # single-statement fallback. Both run two pages. The fence is the cohort's own highest ID, as the API sets
+        # it; the count must look past it.
+        upper = self.rows("SELECT MAX(execution_id) AS n FROM #sample_executions WHERE project_name=N'P1' "
+                          "AND created_time>='2026-10-01T00:00:00Z' AND created_time<'2026-10-02T00:00:00Z';")[0]['n']
+        self.assertLess(self.rows('SELECT COUNT_BIG(*) AS n FROM #sample_executions WHERE execution_id<=?;',
+                                  (upper,))[0]['n'], 258)
+        for branch in ('#cohort_lookup_counts', '#execution_counts'):
+            if branch == '#execution_counts':
+                self.cursor.execute("DELETE FROM #sample_executions WHERE execution_id=9007199254740993;")
+                self.assertEqual(self.rows('SELECT COUNT_BIG(*) AS n FROM #sample_executions;'), [{'n': 257}])
+            for sort in ('warning_count', 'error_count'):
+                for direction in ('asc', 'desc'):
+                    with self.subTest(branch=branch, sort=sort, direction=direction):
+                        tables = set()
+                        self.compare_chain(sort, direction, selection={3: 'P1'}, where="AND e.project_name=N'P1'",
+                                           upper=upper, tables=tables)
+                        self.assertEqual(tables, {branch})
 
     def traverse(self, sort, direction='asc'):
         collected, last, seek = [], None, None
