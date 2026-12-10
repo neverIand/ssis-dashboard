@@ -128,7 +128,7 @@ test('info tips work on hover/focus, fit beside the viewport scrollbar, dismiss 
 // header's content box, its width less 16 px padding on each side. Size observers run their callback through a queued
 // animation frame, as ui.js asks; ui.js reads no computed padding.
 function headerMenu({ width = 600, needed = 500 } = {}) {
-  const document = { activeElement: null }, observers = [], frames = new Map();
+  const document = Object.assign(new EventTarget(), { activeElement: null }), observers = [], frames = new Map();
   let nextFrame = 0;
   const observer = kind => class {
     constructor(callback) { this.kind = kind; this.callback = callback; this.targets = []; observers.push(this); }
@@ -152,7 +152,7 @@ function headerMenu({ width = 600, needed = 500 } = {}) {
     getBoundingClientRect: () => ({ width: header.dataset.measure === 'row' ? layout.needed : layout.width - 32 }) });
   const header = element({ querySelector: selector => selector === ':scope > nav' ? nav : null,
     getBoundingClientRect: () => ({ width: layout.width }) });
-  const button = element({ hidden: true });
+  const button = element({ hidden: true, contains: node => node === button });
   button.setAttribute('aria-expanded', 'false');
   const root = { ownerDocument: document,
     querySelector: selector => ({ '.header-content': header, '[data-header-menu]': button })[selector] ?? null };
@@ -164,9 +164,16 @@ function headerMenu({ width = 600, needed = 500 } = {}) {
     Object.defineProperty(event, 'target', { value: target });
     header.dispatchEvent(event);
   };
+  // A press on the page at a node; the focus leaving a header element for another one.
+  const press = target => {
+    const event = new Event('pointerdown');
+    Object.defineProperty(event, 'target', { value: target });
+    document.dispatchEvent(event);
+  };
+  const blur = relatedTarget => header.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget }));
   const state = () => [button.hidden, header.dataset.menu, button.getAttribute('aria-expanded')];
   return { document, window, header, nav, button, link, retry, layout, observers, frames, runFrames, notify, resize,
-    key, state, root };
+    key, press, blur, state, root };
 }
 
 test('the header menu shows when its links and tools would wrap onto a third row, and opens and closes', () => {
@@ -194,8 +201,11 @@ test('the header menu shows when its links and tools would wrap onto a third row
   assert.deepEqual(state(), [false, 'closed', 'false'], 'one layout unit more collapses them');
   dom.layout.needed = 500; dom.resize(531);
   assert.deepEqual(state(), [false, 'closed', 'false'], 'a narrower header keeps them collapsed');
+  dom.document.activeElement = null;
   dom.button.dispatchEvent(new Event('click'));
   assert.deepEqual(state(), [false, 'open', 'true']);
+  assert.equal(dom.document.activeElement, dom.button, 'a click focuses Menu, as Safari does not');
+  assert.deepEqual(dom.button.focusOptions, { preventScroll: true });
   dom.resize(531);
   assert.deepEqual(state(), [false, 'open', 'true'], 'an open menu measures the same and stays open');
   dom.button.dispatchEvent(new Event('click'));
@@ -237,6 +247,30 @@ test('Escape inside the header menu closes it; widening moves the focus from Men
   assert.equal(dom.document.activeElement, dom.retry);
 });
 
+test('a press outside the open header menu or the focus moving out closes it, leaving the focus where it went', () => {
+  const dom = headerMenu({ width: 400 }), { state } = dom;
+  const dispose = mountHeaderMenu(dom.root);
+  const open = () => { dom.button.dispatchEvent(new Event('click')); assert.deepEqual(state(), [false, 'open', 'true']); };
+  open();
+  dom.press(dom.link); dom.press(dom.button);
+  assert.deepEqual(state(), [false, 'open', 'true'], 'presses on its links and on Menu are its own');
+  dom.press(dom.retry);
+  assert.deepEqual(state(), [false, 'closed', 'false'], 'a press elsewhere closes it');
+  dom.press(dom.retry);
+  assert.deepEqual(state(), [false, 'closed', 'false']);
+  open(); dom.link.focus();
+  dom.blur(dom.button); dom.blur(null);
+  assert.deepEqual(state(), [false, 'open', 'true'], 'focus moving to Menu, or out of the window, keeps it open');
+  dom.retry.focus(); dom.blur(dom.retry);
+  assert.deepEqual(state(), [false, 'closed', 'false'], 'focus moving to another control closes it');
+  assert.equal(dom.document.activeElement, dom.retry, 'the focus stays where it went');
+  open(); dispose();
+  // An open state set after dispose stays: no press, focus or key listener is left.
+  dom.header.dataset.menu = 'open';
+  dom.press(dom.retry); dom.blur(dom.retry); dom.key('Escape', dom.link);
+  assert.equal(dom.header.dataset.menu, 'open', 'no listener runs after dispose');
+});
+
 test('the links are compared with the laid-out content box and measure mode ends; dispose moves the focus', () => {
   const dom = headerMenu({ width: 532, needed: 500 }), modes = [];
   const read = dom.nav.getBoundingClientRect;
@@ -260,11 +294,26 @@ test('a header without a Menu button or navigation mounts nothing', () => {
   assert.equal(dom.observers.length, 0);
 });
 
-test('start-up mounts the header menu; its CSS keeps closed links as an invisible box and measures two ways', async () => {
+test('start-up mounts the header menu; its CSS drops open links below Menu, hides closed ones and measures two ways', async () => {
   assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /\bmountHeaderMenu\(root\);/);
   const sheet = await loadStylesheet();
-  const base = '.header-content nav', closed = [base, '.header-content[data-menu] > nav', '.header-content[data-menu="closed"] > nav'];
-  await expectStyle(assert, sheet, closed.slice(0, 2), 'flex-basis', '100%');
+  const base = '.header-content nav', closed = [base, '.header-content[data-menu="closed"] > nav'];
+  // Open: a list below the header at its content edge, over the page; its tools stack under a rule.
+  const open = '.header-content[data-menu="open"]:not([data-measure])', dropdown = [base, `${open} > nav`];
+  for (const [property, value] of [['position', 'absolute'], ['inset-block-start', '100%'],
+    ['inset-inline-end', 'var(--sd-header-inline)'], ['z-index', '5'], ['flex-flow', 'column nowrap'], ['align-items', 'stretch'],
+    ['width', 'max-content'], ['max-width', 'calc(100% - 2 * var(--sd-header-inline))'], ['background', 'var(--sd-surface)'],
+    ['box-shadow', 'var(--sd-shadow)']]) {
+    await expectStyle(assert, sheet, dropdown, property, value);
+  }
+  await expectStyle(assert, sheet, ['.header-tools', `${open} .header-tools`], 'flex-direction', 'column');
+  await expectStyle(assert, sheet, ['.header-tools', `${open} .header-tools`], 'border-top', '1px solid var(--sd-border)');
+  for (const side of ['left', 'right']) {
+    await expectStyle(assert, sheet, '.header-content', `padding-${side}`, 'var(--sd-header-inline)');
+    await expectStyle(assert, sheet, '.header-content', `padding-${side}`, 'var(--sd-header-inline)', { width: 740 });
+  }
+  await expectStyle(assert, sheet, '.header-content', '--sd-header-inline', 'clamp(1.6rem, 2vw, 2.4rem)');
+  await expectStyle(assert, sheet, '.header-content', '--sd-header-inline', '1.0667rem', { width: 740 });
   // Closed: out of flow at the right edge, one row wide, no height, invisible (no focus, no accessibility tree).
   for (const [property, value] of [['position', 'absolute'], ['width', 'max-content'], ['max-width', 'none'], ['height', '0'],
     ['overflow', 'hidden'], ['visibility', 'hidden'], ['display', 'flex'], ['inset-inline-end', '0'], ['inset-block-start', '0']]) {
@@ -284,5 +333,7 @@ test('start-up mounts the header menu; its CSS keeps closed links as an invisibl
     await expectStyle(assert, sheet, measure('space'), property, value);
   }
   await expectStyle(assert, sheet, ['.header-tools', '.header-content[data-measure="row"] .header-tools'], 'flex-wrap', 'nowrap');
-  await expectStyle(assert, sheet, '.menu-button', 'margin-left', 'auto');
+  await expectStyle(assert, sheet, '.menu-button', 'margin-inline-start', 'auto');
+  await expectStyle(assert, sheet, dropdown, 'min-width', 'min(12rem, calc(100% - 2 * var(--sd-header-inline)))');
+  await expectStyle(assert, sheet, ['[data-display-timezone]', `${open} [data-display-timezone]`], 'overflow-wrap', 'anywhere');
 });

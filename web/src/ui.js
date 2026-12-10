@@ -131,17 +131,26 @@ export function mountHeaderMenu(root) {
   // A size change measures after the observer's delivery, so the layout change it causes is not reported in the
   // same frame.
   const later = () => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(update); };
-  const toggle = () => expand(button.getAttribute('aria-expanded') !== 'true');
+  // Safari does not focus a clicked button; Menu takes the focus so Escape reaches the header.
+  const toggle = () => { button.focus({ preventScroll: true }); expand(button.getAttribute('aria-expanded') !== 'true'); };
+  const inside = node => button.contains(node) || nav.contains(node);
   const escape = event => {
-    if (event.key !== 'Escape' || header.dataset.menu !== 'open') return;
-    if (event.target !== button && !nav.contains(event.target)) return;
+    if (event.key !== 'Escape' || header.dataset.menu !== 'open' || !inside(event.target)) return;
     expand(false); button.focus();
+  };
+  // A press elsewhere on the page, or the focus moving to another control, closes an open menu and leaves the focus
+  // where it went.
+  const outside = event => { if (header.dataset.menu === 'open' && !inside(event.target)) expand(false); };
+  const leave = event => {
+    if (header.dataset.menu === 'open' && event.relatedTarget && !inside(event.relatedTarget)) expand(false);
   };
   const changes = new window.MutationObserver(update), sizes = new window.ResizeObserver(later);
   changes.observe(nav, { subtree: true, childList: true, characterData: true, attributeFilter: ['hidden'] });
   sizes.observe(nav);
   button.addEventListener('click', toggle);
   header.addEventListener('keydown', escape);
+  header.addEventListener('focusout', leave);
+  document.addEventListener('pointerdown', outside);
   window.addEventListener('resize', update);
   update();
   return () => {
@@ -150,6 +159,8 @@ export function mountHeaderMenu(root) {
     window.cancelAnimationFrame(frame);
     button.removeEventListener('click', toggle);
     header.removeEventListener('keydown', escape);
+    header.removeEventListener('focusout', leave);
+    document.removeEventListener('pointerdown', outside);
     window.removeEventListener('resize', update);
     restore();
   };

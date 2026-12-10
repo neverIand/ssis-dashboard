@@ -180,7 +180,13 @@ test('history estimate titles contain the additional estimated end and disappear
   assert.equal(ended.children.at(-1).getAttribute('title'), null);
   assert.equal(ended.children.at(-1).title, undefined);
   assert.equal(running.getAttribute('title'), 'Estimated end 2026-10-17 17:00:07');
-  assert.equal(dom.historyBody.children[1].children[4].title, 'Elapsed at last update');
+  const duration = dom.historyBody.children[1].children[4];
+  assert.match(duration.textContent, / · elapsed /);
+  assert.equal(duration.getAttribute('title'), null, 'the elapsed text needs no title');
+  assert.equal(duration.title, undefined);
+  const endedDuration = dom.historyBody.children[0].children[4];
+  assert.equal(endedDuration.getAttribute('title'), null, 'nor does an ended row');
+  assert.equal(endedDuration.title, undefined);
   assert.match(crossDay.textContent, /ends 2026-10-18 17:00:07/);
   assert.equal(crossDay.getAttribute('title'), null);
   assert.equal(unavailable.children[0].textContent, 'Unavailable');

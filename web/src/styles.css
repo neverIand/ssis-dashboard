@@ -121,7 +121,10 @@ body > header {
   gap: 0.8rem 1.6rem;
 }
 
-.header-content { display: flex; align-items: center; min-height: 3.2rem; padding-block: 0.4rem; }
+.header-content {
+  --sd-header-inline: clamp(1.6rem, 2vw, 2.4rem);
+  display: flex; align-items: center; min-height: 3.2rem; padding: 0.4rem var(--sd-header-inline);
+}
 
 .brand {
   flex-shrink: 0;
@@ -169,17 +172,31 @@ main {
 :root:not([data-browser-unsupported]) .connection-state:not(:has(> :not([hidden], noscript))) { display: none; }
 .header-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.8rem; min-width: 0; margin-left: auto; }
 .header-meta .server-label { color: var(--sd-text); }
-/* Links and tools that would wrap onto a third header row move behind the Menu button (ui.js); an open menu gives
-   them the rows below the brand. A closed menu keeps them as an invisible, zero-height box of their one-row width,
+/* Links and tools that would wrap onto a third header row move behind the Menu button (ui.js); an open menu drops
+   them below the button as a list over the page. A closed menu keeps them as an invisible, zero-height box of their one-row width,
    out of flow and anchored to the header's right edge (any overflow runs off the left, which does not scroll), so
    ui.js still sees text size changes. The measure modes lay them out on one
    row (row) and across the header's content box (space), whether or not they are shown. */
-.menu-button { margin-left: auto; }
+.menu-button { margin-inline-start: auto; }
 .header-content { position: relative; }
-.header-content[data-menu] > nav { flex-basis: 100%; }
 .header-content[data-menu="closed"] > nav {
   position: absolute; inset-block-start: 0; inset-inline-end: 0; width: max-content; max-width: none; height: 0;
   overflow: hidden; visibility: hidden;
+}
+.header-content[data-menu="open"]:not([data-measure]) {
+  & > nav {
+    position: absolute; inset-block-start: 100%; inset-inline-end: var(--sd-header-inline); z-index: 5;
+    flex-flow: column nowrap; align-items: stretch; gap: 0.2rem; width: max-content;
+    min-width: min(12rem, calc(100% - 2 * var(--sd-header-inline)));
+    max-width: calc(100% - 2 * var(--sd-header-inline)); padding: 0.4rem;
+    border: 1px solid var(--sd-control-border); border-radius: var(--sd-radius); background: var(--sd-surface); box-shadow: var(--sd-shadow);
+  }
+  & > nav > a { padding: 0.4rem 0.6rem; border-radius: var(--sd-radius-small); }
+  & > nav > a:hover { background: var(--sd-subtle); }
+  & .header-tools { flex-direction: column; align-items: flex-start; gap: 0.5rem; margin: 0.2rem 0 0; padding: 0.6rem 0.6rem 0.2rem; border-top: 1px solid var(--sd-border); }
+  & .header-meta { flex-wrap: wrap; max-width: 100%; }
+  & .server-label { max-width: 100%; }
+  & [data-display-timezone] { overflow-wrap: anywhere; }
 }
 .header-content[data-measure] > nav { position: static; display: flex; max-width: none; }
 .header-content[data-measure="row"] > nav { flex: none; flex-wrap: nowrap; width: max-content; }
@@ -826,7 +843,8 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
 @media (width <= 49.3333rem) {
   .detail-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .header-content {
-    padding: 0.8rem 1.0667rem;
+    --sd-header-inline: 1.0667rem;
+    padding-block: 0.8rem;
     gap: 0.5333rem 1.0667rem;
   }
 

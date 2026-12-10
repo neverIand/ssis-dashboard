@@ -19,7 +19,7 @@ No browser procedure closes the SQL/WSGI/network distinction; the [workload prot
 
 ## Next office run
 
-Current office environment (1 December 2026): Windows 11 Enterprise 25H2, Python 3.14, Chrome 158 and Edge 158, SQL Server 2022 (Windows build 20348) and SQL Server 2016 (works; support not required). Observed results are listed under [browser gates](PROGRESS.md#browser-gates).
+Current office environment (9 December 2026): Windows 11 Enterprise 25H2, Python 3.14, Chrome 158 and Edge 158, SQL Server 2022 (Windows build 20348) and SQL Server 2016 (works; support not required), a catalog with executions from 1 January 2026 to the current day, and the backend versions pinned in `constraints.txt` (applied by `requirements.txt`). Observed results are listed under [browser gates](PROGRESS.md#browser-gates).
 
 1. **Record the environment:** full Edge version (`edge://version`; the office policy requires the latest Edge), Windows version, managed profile, deployed revision, application prefix, capabilities and SQL visibility scope; for the serving process the Python path, version, architecture and pip version. Choose a creation range with at least two pages.
 2. **Windows 11 walkthrough (NOT RUN):** Overview → detail → each permitted tab → History and chart → Back, plus a direct execution link and the Legacy link. Change scope, status, range, order and size; walk the pages; check focus through a scheduled refresh. Repeat in Light/Dark, wide and narrow, with browser zoom and the native calendar popup. Use [BROWSER-01](#browser-01-target-environment) and the [screen checks](#screen-checks).

@@ -110,7 +110,6 @@ export function mountHistory(root, { metadata, actions, navigation, executionId,
     text(row.duration, display.duration(item.duration_seconds));
     row.elapsed.hidden = item.ended_at !== null || item.elapsed_seconds === null;
     text(row.elapsed, row.elapsed.hidden ? '' : ` · elapsed ${display.duration(item.elapsed_seconds)}`);
-    row.duration.parentElement.title = row.elapsed.hidden ? '' : 'Elapsed at last update';
     // Running rows need the expected end; ended rows need how far the actual run was from the estimate.
     const ended = item.ended_at !== null;
     const change = ended && item.estimate !== null && item.duration_seconds !== null && item.estimate.duration_seconds > 0
