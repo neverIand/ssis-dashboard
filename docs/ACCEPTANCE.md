@@ -243,13 +243,12 @@ Headless Chrome 158 against the local SSISDB at `49959c5`, with live updates on.
 | Overdue return (VIS-01), hidden 45.0 s, 50.1 s after the deadline | No read and no open stream while hidden. One list/summary cycle started 8 ms after the visible event. The new stream's `resync` (`:1`) arrived 8 ms into the cycle, 61 ms before it finished. The cycle reflected it, so there was no further read. Live. |
 | Join: a second window, both visible | The new window opened no stream. It heard the group's live state at `:1` 3 ms after its list read began. It made one list and one summary read, both at `:1`. It showed Live. The first window made no read, opened no new stream, and its stream stayed open. |
 
-Under reduced motion, a changed row has a steady soft background instead of the 2 s highlight. Chrome on this machine reports reduced motion, which is why the native O10 check failed on 6 December. The check now accepts either cue, provided the soft colour is opaque and the row's cells paint over neither. Normal motion needs a running 2 s `sd-row-change` animation; reduced motion needs no animation and the soft background. It records paging and read counts before it asserts. The same run checked the assertion with emulated `reduce` and `no-preference`:
+Under reduced motion, a changed row has a steady soft background instead of the 2 s highlight. Chrome on this machine reports reduced motion, which is why the native O10 check failed on 6 December. The check now accepts either cue, provided the soft colour is opaque and the row's cells paint over neither. Normal motion needs a running 2 s `sd-row-change` animation; reduced motion needs no animation and the soft background. It records paging and read counts before it asserts. The native O10 rerun passed in headless Chrome with one user-approved local `Probe.dtsx` run (execution 65410, 60 s, Succeeded, live updates off). The row already on page two went from Running to Succeeded with the steady highlight after one list read, and Previous stayed enabled. The same run passed R-01, the running detail with VIS-03 and the focus handover (`chrome-active-final.json`). The live-updates run checked the assertion with emulated `reduce` and `no-preference`:
 - a marked row passed in both;
 - an unmarked row failed in both;
 - 2.3 s later, only the reduced-motion cue remained.
 
 NOT RUN:
-- the native O10 run itself, which needs a real `Probe.dtsx` run;
 - a `resync` after the read's position or not comparable with it (a catalog change while hidden; [8 December](PROGRESS.md#next-actions) covered one with a dispatched return);
 - a `resync` before an overdue cycle;
 - a join heard before the joining window's read began, or after it completed;
