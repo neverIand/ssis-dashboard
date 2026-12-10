@@ -232,6 +232,32 @@ python -B tools/stream_latency.py --config path/to/dashboard.cfg [--days N]
 
 Each record keeps its date, candidate, key figures, limits and evidence path. Timings are local observations, not targets, unless a record says otherwise.
 
+### Live updates across real tabs: 10 December 2026
+
+Headless Chrome 158 against the local SSISDB at `49959c5`, with live updates on. The server was the packaged Flask app serving the stream, its request handler and the detector as `runserver.py` does. Overview covered 1 November to 11 December 2026: 15 rows, and the explicit end keeps the first page positioned. The catalog did not change during the run. Each hidden period was a real tab switch, recorded as a pair of trusted `visibilitychange` events, and was sampled every 250 ms. Times are measured from those events. The deadline is the last read's completion plus the 30 s interval. Every list and summary request was counted, and each `resync` was matched to its own stream request.
+
+| Case | Result |
+| --- | --- |
+| First load | One list and one summary read, both at position `:1`. One stream, whose opening `resync` at `:1` made no read. Live. |
+| Early return (VIS-01), hidden 12.0 s, 14.9 s before the deadline | No read and no open stream while hidden. On return a new stream's `resync` (`:1`) arrived 17 ms after the visible event. No read followed, through 5.0 s past the deadline. Live. |
+| Overdue return (VIS-01), hidden 45.0 s, 50.1 s after the deadline | No read and no open stream while hidden. One list/summary cycle started 8 ms after the visible event. The new stream's `resync` (`:1`) arrived 8 ms into the cycle, 61 ms before it finished. The cycle reflected it, so there was no further read. Live. |
+| Join: a second window, both visible | The new window opened no stream. It heard the group's live state at `:1` 3 ms after its list read began. It made one list and one summary read, both at `:1`. It showed Live. The first window made no read, opened no new stream, and its stream stayed open. |
+
+Under reduced motion, a changed row has a steady soft background instead of the 2 s highlight. Chrome on this machine reports reduced motion, which is why the native O10 check failed on 6 December. The check now accepts either cue, provided the soft colour is opaque and the row's cells paint over neither. Normal motion needs a running 2 s `sd-row-change` animation; reduced motion needs no animation and the soft background. It records paging and read counts before it asserts. The same run checked the assertion with emulated `reduce` and `no-preference`:
+- a marked row passed in both;
+- an unmarked row failed in both;
+- 2.3 s later, only the reduced-motion cue remained.
+
+NOT RUN:
+- the native O10 run itself, which needs a real `Probe.dtsx` run;
+- a `resync` after the read's position or not comparable with it (a catalog change while hidden; [8 December](PROGRESS.md#next-actions) covered one with a dispatched return);
+- a `resync` before an overdue cycle;
+- a join heard before the joining window's read began, or after it completed;
+- the calibration deadline after an early return, returns after a slow read, and manual Refresh and backoff with live updates on;
+- the office return checks.
+
+VIS-01 with live updates off is the 6 December run. Evidence: `.local/reports/frontend/20261210-live-tabs/`. Codex accepted with changes in two rounds, applied.
+
 ### Cohort-wide warning/error sorts: 10 December 2026
 
 At `af42a98`, with the rolled-back synthetic method of the [event-count study](#event-count-sql-study-4-december-2026). Each fixture is a cohort of window executions plus older executions outside the window, all granted to the per-grant reader. The first page of `sort=warning_count` (and `error_count` ascending) was compared across HEAD and candidates, under both identities, with rows required equal.
