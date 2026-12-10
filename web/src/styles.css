@@ -230,7 +230,10 @@ main {
 /* Breadcrumbs take the full width; the title shares the next row with the refresh state and its buttons. Wide
    screens reserve 27rem for them, so a longer state does not reflow the title; the title keeps the width of its
    longest word (a package name wraps anywhere), and a long state (an error before any data) ends in an ellipsis. */
-.page-heading { display: grid; grid-template-columns: minmax(min-content, 1fr) auto; align-items: start; row-gap: 0; }
+.page-heading {
+  display: grid; grid-template-columns: minmax(min-content, 1fr) auto; align-items: start; row-gap: 0;
+  container-type: inline-size;
+}
 .page-heading > :is(.scope-heading, .detail-heading) { display: contents; }
 .page-heading > * > :is(.scope-path, .detail-breadcrumb) { grid-column: 1 / -1; }
 .page-heading:has(> :is(.scope-heading, .detail-heading)) > .section-actions { grid-row: 2; grid-column: 2; }
@@ -252,6 +255,13 @@ main {
   color: var(--sd-secondary);
 }
 .page-heading > .section-actions > .refresh-status { margin: 0; line-height: 2.2rem; text-align: right; }
+/* Narrower than a 320 px phone at the default text size (larger text, in container rems), the title would not fit
+   beside the state and its buttons; they take the full row below it instead. */
+@container (width < 19rem) {
+  .page-heading:has(> :is(.scope-heading, .detail-heading)) > .section-actions, .page-heading > .section-actions {
+    grid-area: auto / 1 / auto / -1; width: auto; margin-top: 0.4rem;
+  }
+}
 /* A refresh state (P5.3e) is a dot and a word: green when live or polling as configured, amber while waiting or after
    a fallback to polling, red when stopped, otherwise grey. Beside the Refresh button it is a label of the button's
    height, tinted like a status badge; loading and error text before any data stays plain. */
@@ -363,7 +373,12 @@ main {
 .table-toolbar .resource-status:not(:empty) { margin: 0; }
 .page-size { display: flex; flex: 0 0 auto; align-items: center; gap: 0.5rem; white-space: nowrap; font-size: var(--sd-font-xs); }
 .page-size select { width: auto; flex: 0 0 auto; }
-.table-paging { display: flex; align-items: center; gap: 0.5rem; flex: 0 0 auto; margin-left: auto; }
+.table-paging { display: flex; align-items: center; gap: 0.5rem; flex: 0 0 auto; margin-inline-start: auto; }
+/* With large text on a narrow screen a toolbar's select shrinks and the paging controls wrap instead of
+   overflowing; otherwise they fit and nothing changes. :where() keeps the cap below a label's own limit (Bucket). */
+.table-toolbar > :where(label) { max-width: 100%; }
+.table-toolbar > :where(label) > select { min-width: 0; }
+.table-paging { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 /* One compact control size inside table toolbars; the inline Retry stays smaller. */
 .table-toolbar > button, .toolbar-filters button:not(.info-trigger), .table-toolbar select, .table-toolbar input {
   height: 2.2rem; min-height: 2.2rem; padding-block: 0; font-size: var(--sd-font-xs);
@@ -756,11 +771,12 @@ tbody tr:hover { background: var(--sd-subtle); }
 .history-identity { display: block; font-size: var(--sd-font-2xs); overflow-wrap: anywhere; max-width: 24rem; }
 /* History: deviation from the estimate, chart scope and mixed-package note. */
 .deviation[data-level="warning"] { color: var(--sd-warning); font-weight: 600; }
-.chart-count { margin-left: auto; color: var(--sd-secondary); font-size: var(--sd-font-xs); white-space: nowrap; }
+.chart-count { margin-inline-start: auto; color: var(--sd-secondary); font-size: var(--sd-font-xs); text-align: end; }
 .chart-mixed { display: block; margin: 0.3rem 0 0; color: var(--sd-warning); }
 [data-history-results][data-idle] :is(.table-toolbar, [data-history-chart-panel], [data-history-status-options]) { display: none; }
 .history-duration-chart, .timeline-panel { padding: 0.6rem; border-bottom: 1px solid var(--sd-border); }
-.chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+/* Where the legend does not fit on one row beside the count, it takes its own rows and the count moves below. */
+.chart-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
 /* History plot series. They come before the chart frame rules: a zero-duration dot is also an actual-series
    element, and the frame's [data-zero] fill must win the equal-specificity tie. */
 .history-duration-plot [data-series="actual"] { fill: var(--sd-tone); }
@@ -848,7 +864,10 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
    neither the mid nor the wide query matches; the other queries still apply there, as they always have. */
 /* Narrow screens. */
 @media (width <= 49.3333rem) {
-  .detail-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Two columns while each keeps 6rem (larger text gets one); a timestamp breaks between date and time when its
+     column is narrower than it. */
+  .detail-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(6rem, calc(50% - 0.5rem))), 1fr)); }
+  .detail-fields time { white-space: normal; }
   .header-content {
     --sd-header-inline: 1.0667rem;
     padding-block: 0.8rem;

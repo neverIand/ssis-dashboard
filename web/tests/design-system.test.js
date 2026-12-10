@@ -224,8 +224,10 @@ test('B1/B2/B6 CSS keeps detail times intact, gates sticky headers by fit, and s
   // Both bounds of both gaps (a media-query rem is 16 px): the narrow layout holds through 49.3333rem (789.33 px)
   // and sticky toolbars start at 49.4rem (790.4 px); the mid layout holds through 66.6667rem (1066.67 px) and the
   // wide layout starts at 66.67rem (1066.72 px). Inside each gap neither query of that pair matches.
-  const twoColumns = 'repeat(2, minmax(0, 1fr))';
+  const twoColumns = 'repeat(auto-fit, minmax(min(100%, max(6rem, calc(50% - 0.5rem))), 1fr))';
   await expectStyle(assert, sheet, '.detail-fields', 'grid-template-columns', twoColumns, { width: 789.33 });
+  await expectStyle(assert, sheet, ['.detail-fields time', '.detail-fields time'], 'white-space', 'normal', { width: 789.33 });
+  await expectStyle(assert, sheet, '.detail-fields time', 'white-space', 'nowrap', { width: 790 });
   assert.notEqual(await sheet.get('.detail-fields', 'grid-template-columns', { width: 790 }), await sheet.value('grid-template-columns', twoColumns));
   assert.equal(await sheet.get('[data-sticky-toolbar]', 'position', { width: 790 }), undefined);
   await expectStyle(assert, sheet, '[data-sticky-toolbar]', 'position', 'sticky', { width: 790.4 });
@@ -282,7 +284,21 @@ test('H-03, H-09–H-11, H-14: compact toolbar controls, inline Retry, aligned t
   await expectStyle(assert, sheet, '.detail-title', 'align-items', 'baseline');
   await expectStyle(assert, sheet, '.detail-table th button', 'min-height', '0');
   await expectStyle(assert, sheet, '.table-paging', 'display', 'flex');
-  await expectStyle(assert, sheet, '.table-paging', 'margin-left', 'auto');
+  await expectStyle(assert, sheet, '.table-paging', 'margin-inline-start', 'auto');
+  // With large text on a narrow screen the toolbar's select shrinks and the paging controls wrap.
+  for (const [property, value] of [['flex-wrap', 'wrap'], ['justify-content', 'flex-end'], ['max-width', '100%']]) {
+    await expectStyle(assert, sheet, ['.table-paging', '.table-paging'], property, value);
+  }
+  await expectStyle(assert, sheet, '.table-toolbar > :where(label)', 'max-width', '100%');
+  await expectStyle(assert, sheet, ['.table-toolbar select', '.table-toolbar > :where(label) > select'], 'min-width', '0');
+  // The cap does not outrank a label's own limit: Bucket keeps 28rem on wide screens.
+  await expectStyle(assert, sheet, ['.table-toolbar > :where(label)', '.timeline-choice'], 'max-width', '28rem', { width: 1280 });
+  // The History chart heading wraps: the legend takes its own rows and the count moves below, wrapping its text
+  // only when a full row is too narrow.
+  await expectStyle(assert, sheet, '.chart-heading', 'flex-wrap', 'wrap');
+  await expectStyle(assert, sheet, '.chart-count', 'text-align', 'end');
+  await expectStyle(assert, sheet, '.chart-count', 'margin-inline-start', 'auto');
+  assert.equal(await sheet.get('.chart-count', 'white-space'), undefined);
   const controls = source('../../dashboard/templates/app/controls.html');
   assert.match(controls, /<div class="table-paging">\s*<label class="page-size">/);
 });

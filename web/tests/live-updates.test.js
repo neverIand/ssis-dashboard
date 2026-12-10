@@ -211,6 +211,17 @@ test('the refresh state and its buttons share the title row at every width, belo
     // Wide screens reserve the state's width so a longer state does not reflow the title; narrower ones fit it.
     await expectStyle(assert, sheet, actions, 'width', width > 1066 ? '27rem' : 'auto', { width });
   }
+  // Below 19rem of heading (a 320 px phone has 19.33rem at the default text size; larger text has fewer), the state
+  // and its buttons take the full row below the title, with or without breadcrumbs.
+  const placed = '.page-heading:has(> :is(.scope-heading, .detail-heading)) > .section-actions';
+  for (const selectors of [[actions], [actions, placed]]) {
+    await expectStyle(assert, sheet, selectors, 'grid-area', 'auto / 1 / auto / -1', { width: 320, container: 284.9 });
+    await expectStyle(assert, sheet, selectors, 'width', 'auto', { width: 1400, container: 284.9 });
+    await expectStyle(assert, sheet, selectors, 'margin-top', '0.4rem', { width: 320, container: 284.9 });
+    assert.equal(await sheet.get(selectors, 'margin-top', { width: 320, container: 285 }), undefined);
+  }
+  await expectStyle(assert, sheet, [actions, placed], 'grid-area', '2 / 2', { width: 320, container: 285 });
+  await expectStyle(assert, sheet, '.page-heading', 'container-type', 'inline-size');
 });
 
 test('an empty connection state leaves the header row, so the theme choice lines up with Pause', async () => {
