@@ -334,6 +334,13 @@ test('start-up mounts the header menu; its CSS drops open links below Menu, hide
   }
   await expectStyle(assert, sheet, ['.header-tools', '.header-content[data-measure="row"] .header-tools'], 'flex-wrap', 'nowrap');
   await expectStyle(assert, sheet, '.menu-button', 'margin-inline-start', 'auto');
+  // The title: an icon beside the name and version on two lines of small text.
+  await expectStyle(assert, sheet, '.brand', 'display', 'flex');
+  await expectStyle(assert, sheet, '.brand', 'font-size', 'var(--sd-font-xs)');
+  await expectStyle(assert, sheet, '.brand > span', 'display', 'grid');
+  for (const property of ['width', 'height']) await expectStyle(assert, sheet, '.brand > img', property, '2rem');
+  const template = readFileSync(new URL('../../dashboard/templates/app/base.html', import.meta.url), 'utf8');
+  assert.match(template, /<p class="brand"><img src="\{\{ assets\.icon \}\}" alt="" width="30" height="30"><span><span>SSIS Dashboard<\/span> <span>v\{\{ app_version \}\}<\/span><\/span><\/p>/);
   await expectStyle(assert, sheet, dropdown, 'min-width', 'min(12rem, calc(100% - 2 * var(--sd-header-inline)))');
   await expectStyle(assert, sheet, ['[data-display-timezone]', `${open} [data-display-timezone]`], 'overflow-wrap', 'anywhere');
 });

@@ -464,7 +464,8 @@ class FrontendShellTests(unittest.TestCase):
                     self.assertIn(f'<script type="module" src="{prefix}/static/app/assets/main.js">', html)
                     hrefs = re.findall(rf'(?:href|src)="({re.escape(prefix)}/static/app/[^"]+)"', html)
                     self.assertEqual(sorted(Path(href).name for href in hrefs),
-                                     ['favicon.svg', 'main.css', 'main.js', 'shared.js', 'theme-init.js'])
+                                     # The favicon is the tab icon and, for now, the header's title icon.
+                                     ['favicon.svg', 'favicon.svg', 'main.css', 'main.js', 'shared.js', 'theme-init.js'])
                     for href in hrefs:
                         asset = client.get(href)
                         self.assertEqual(asset.status_code, 200)

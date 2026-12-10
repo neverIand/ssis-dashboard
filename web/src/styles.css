@@ -126,12 +126,19 @@ body > header {
   display: flex; align-items: center; min-height: 3.2rem; padding: 0.4rem var(--sd-header-inline);
 }
 
+/* An icon (for now the favicon) beside the name and version on two lines of small text. Alone on a header row
+   that is too narrow (large text, a classic scrollbar) it shrinks and its text wraps. */
 .brand {
-  flex-shrink: 0;
-  font-size: 1.0714rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--sd-font-xs);
   font-weight: 600;
-  letter-spacing: -0.2px;
+  line-height: 1.25;
 }
+.brand > img { flex: none; width: 2rem; height: 2rem; }
+.brand > span { display: grid; }
+.brand > span > span + span { color: var(--sd-secondary); font-weight: 400; }
 
 .header-content nav {
   display: flex;
