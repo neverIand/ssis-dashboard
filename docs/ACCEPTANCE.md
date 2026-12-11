@@ -19,7 +19,7 @@ No browser procedure closes the SQL/WSGI/network distinction; the [workload prot
 
 ## Next office run
 
-Previously reported office environment (9 December 2026): Windows 11 Enterprise 25H2, Python 3.14, Chrome 158 and Edge 158, SQL Server 2022 (Windows build 20348) and SQL Server 2016 (works; support not required), a catalog with executions from 1 January 2026 to the current day, and the backend versions pinned in `constraints.txt` (applied by `requirements.txt`). Observed results are listed under [browser gates](PROGRESS.md#browser-gates).
+Previously reported office environment (9 December 2026): Windows 11 Enterprise 25H2, Python 3.14, Chrome 158 and Edge 158, SQL Server 2022 (Windows build 20348) and SQL Server 2016 (works; support not required), a catalog with executions from 1 January 2026 to the current day, and the backend versions pinned in `constraints.txt` (applied by `requirements.txt`). Observed results are listed under [browser gates](PROGRESS.md#browser-gates). On 11 December the configured connection reached SQL Server 2016 (`13.0.6500.1`, compatibility level 130). The office test server will be upgraded to match the local instance (SQL Server 2022, compatibility level 160), so the SQL changes get no separate compatibility-level-130 check (the user, 11 December 2026).
 
 The [10 December office run](#office-browser-run-10-december-2026) and [11 December follow-up](#office-follow-up-11-december-2026) record the observed subcases. Repeat the open subcases when their required conditions are available.
 
