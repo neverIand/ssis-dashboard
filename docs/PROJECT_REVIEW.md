@@ -22,7 +22,7 @@ A layered, read-only review of the whole project, run when the user asks a newly
 
 In scope: the application, API, native shell and SQL under `dashboard/` (except the legacy parts below), `web/`, `tests/`, `tools/`, `docs/` and the root build and dependency files.
 
-Out of scope: the legacy presentation (`ssis.py`, `views.py`, `processors.py`, templates outside `templates/app/`, legacy static assets including vendored plugins, fonts and LESS, and legacy SQL such as `package-*`, `engine-*` and `executions-statistics.sql`), legacy hosting files (`Dockerfile`, `docker-compose*.yml`, `web.config`) and IDE project files. Look at them only where something in scope depends on them, such as shared application construction or legacy tests that must pass for a green baseline. Report a legacy problem only when it blocks such a dependency. `legacy_navigation.py` translates legacy bookmarks into native destinations and stays in scope.
+Out of scope: the legacy presentation (`ssis.py`, `views.py`, `processors.py`, templates outside `templates/app/`, legacy static assets including vendored plugins, fonts and LESS, and legacy SQL such as `package-*`, `engine-*` and `executions-statistics.sql`). Look at them only where something in scope depends on them, such as shared application construction or legacy tests that must pass for a green baseline. Report a legacy problem only when it blocks such a dependency. `legacy_navigation.py` translates legacy bookmarks into native destinations and stays in scope.
 
 ## Output
 

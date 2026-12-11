@@ -33,7 +33,7 @@ Earlier the same day, [live updates across real tabs](ACCEPTANCE.md#live-updates
 ## Next actions
 
 - [ ] **Browser follow-ups:** F003 fixed on 6 December: Status Done moves focus to the Status trigger (without scrolling) before its declarative hide, so after a lone Timeline click focus no longer returns to, or stays on, the Timeline point. The popover test double now restores focus to the element focused at show time, as Chromium does, and a hide button no longer takes focus on click; headless Chrome 158 passed the F003 check and the Overview, sort/Package, detail and History checks against the local SSISDB (`.local/reports/frontend/20261206-f003-fix/`; Codex gpt-6.2-sol accepted in round 2, `.local/reports/reviews/20261206-f003-sol/`). Both Tokyo calendar extremes reproduced in a controlled browser run. Advisory R1-F003 defers `dvh`/`svh` for the 70/50/60/75vh caps until real mobile Safari/Chrome checks with the address bar shown and hidden. [Browser results](ACCEPTANCE.md#local-browser-follow-ups-6-december-2026).
-- [ ] **Before the next stage:** remove tracked files that are no longer needed, then compact the docs; rename the repository and update its description, version number and favicon (the repository does not appear in GitHub search). From the user's 7 December notes.
+- [ ] **Before the next stage:** compact the docs; rename the repository and update its description, version number and favicon (the repository does not appear in GitHub search). From the user's 7 December notes.
 - [ ] **Source-size follow-ups:** revisit the remaining table/popover CSS and reader/paging/lifecycle candidates when those areas change (C5–C7, J2–J14 and D2 in `.local/reports/frontend/20261117-size-survey/survey-report.md`).
 
 ## Acceptance gates
@@ -99,6 +99,7 @@ Since 4 November:
 | Authored size reported only; packaged budget enforced (D6/Q3) | `ac854f0` |
 | `/css-tidy` and `/local-tidy` skills | `5a96abf`, `14e6764` |
 | Test review before alpha: a similarity scan of all 1,355 test bodies found no duplicated case; the 12 tests the children, events and executables routes repeated now share one base, and test names lost their review IDs (R-20, begun in `244861a`). Python 628 and Node 845 unchanged; five source mutations caught; Codex gpt-6.2-sol accepted with changes, applied (`.local/reports/reviews/20261211-test-tidy-sol/`), 11 December | — |
+| Upstream hosting and IDE files removed (the user's choice, 11 December): the Ubuntu 16.04/Python 3.6 container files and their compose test, the IIS `web.config`, `.codeclimate.yml` and the Visual Studio project; hosting will add its own. Unused legacy assets stay | — |
 | Work before Phase 5: R-08 and Q7 (`c6cc559`), Q2 (`f2b4380`), code splitting (`42ace55`), load baseline, second documentation compaction | `539421d` through `d3b3d31` |
 
 Styling, layout and office-feedback rounds are not indexed; they are in Git and in `718fb00:docs/PROGRESS.md`.

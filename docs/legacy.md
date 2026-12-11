@@ -68,7 +68,7 @@ It was built with:
 * PyODBC 4.0.17: https://github.com/mkleehammer/pyodbc
 * SB Admin 2 Template: http://startbootstrap.com/template-overviews/sb-admin-2/
 
-The original project was built in Visual Studio 2017, which is why the repository has `runserver.py` and the Visual Studio project files, and later also in Visual Studio Code.
+The original project was built in Visual Studio 2017, which is why the repository has `runserver.py` (its Visual Studio project files were removed on 11 December 2026), and later also in Visual Studio Code.
 
 ![Legacy dashboard screenshot](https://cloud.githubusercontent.com/assets/2612362/4003128/76e6869e-2973-11e4-9629-2bf45acd1141.png)
 
