@@ -121,7 +121,7 @@ The detector and the stream are separate. SSE is the transport; WebSockets need 
 
 ### Detector
 
-`detector.py` owns one polling thread per application, off by default (`LIVE_UPDATES_ENABLED`, which also turns on the stream); `changes.py` holds its pure state. `wsgi.py` creates but never starts it; `runserver.py` starts it once, outside the reloader's watcher.
+`detector.py` owns one polling thread per application, off by default (`LIVE_UPDATES_ENABLED`, which also turns on the stream); `changes.py` holds its pure state. `wsgi.py` creates but never starts it; `runserver.py` starts it once, outside the reloader's watcher. It keeps polling even when the only open tab is an ended execution's detail page (the user, 7 December 2026: keep for now).
 
 - **Seed** (`detector-seed.sql`): the highest visible operation ID as the mark, up to 257 newest active executions (statuses 1/2/5/8; 256 are kept and a 257th marks an overflow), the committed IDs among the newest 256 operation IDs, and which carried gaps have committed. It runs at start, after an outage longer than the gap window, after unexpected poll rows, and at most once per gap window while the state is incomplete.
 - **Poll** (`detector-poll.sql`, one database call per page): up to 512 tracked IDs (active executions and ID gaps) and the next 201 operation IDs above the mark, looked up by key. A cycle reads at most five pages, publishes each as it is read, and continues without waiting while a backlog remains. Gaps are re-read for the gap window: the greater of 60 s and three intervals (60 s, twelve polls, at the default 5 s). Overflow marks the state incomplete with a `resync`.
@@ -170,7 +170,7 @@ Approved by the user on 2 December 2026, with the detector page caps (budgets 3 
 
 | # | Budget | Value |
 | --- | --- | --- |
-| 1 | Detector poll interval | 5 s |
+| 1 | Detector poll interval | 5 s (kept by the user on 7 December: its database call's median was 8.3 ms, which is not what delays an update) |
 | 2 | Change-to-frame latency | ≤ interval + 1 s at p95 (6 s) |
 | 3 | Detector poll cost | Idle: no execution rows. Busy: ≤ 2,200 logical reads (`#ops` and `#det`) and ≤ 100 ms SQL per poll page |
 | 4 | Detector seed | Only when the rules call for one; ≤ 1,600 logical reads (`#ops` and `#det`; table variables not counted) and ≤ 200 ms at 100,000 executions |
