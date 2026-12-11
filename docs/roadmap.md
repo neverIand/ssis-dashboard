@@ -43,8 +43,7 @@ Alpha does not change the homepage, retire legacy pages, lift the hosting hold o
 
 ## Next
 
-1. **Before alpha:** compact the docs, dropping items that are fully tested and closed.
-2. **Alpha:** bump the version to 0.7.0 alpha, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
+1. **Alpha:** bump the version to 0.7.0 alpha, rename the repository and update its description and favicon, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
 
 ## Later
 

@@ -27,18 +27,18 @@ These checks follow the Phase 5 close-out and do not block it (the user, 11 Dece
 
 1. **Before starting a preview:** use `LIVE_UPDATES_ENABLED` in the office configuration. Either old name (`CHANGE_DETECTION_ENABLED` or `CHANGE_STREAM_ENABLED`) stops startup. Record the serving backend revision, the SQL visibility scope, and the Python executable path, architecture, pip and `pyodbc` versions. If the browser or build changes, record the full Edge version (`edge://version`; the office policy requires the latest Edge), Windows version, profile management, application prefix and API capabilities again. Choose a creation range with at least two pages.
 2. **Windows 11 walkthrough follow-ups:** repeat the managed-browser failures when the browser or candidate changes. The [11 December follow-up](#office-follow-up-11-december-2026) covers prefix startup and deep links, green Polling with live updates disabled, a controlled denial and native cursor expiry. The 10 December run covered the title row, Live and fallback colours, narrow dropdown, summary layout and focus through a History poll. Use [BROWSER-01](#browser-01-target-environment) and the [screen checks](#screen-checks).
-3. **Real tab switches:** finish [VIS-01](#vis-01-idle-hide-and-return) with manual Refresh against a pending return timer. With live updates enabled, check a `resync` before an overdue cycle, a newer position and the calibration deadline. For [VIS-02](#vis-02-hide-and-return-during-work), the switch during initial startup remains open. The running-detail branch of [VIS-03](#vis-03-pause-and-nonretryable-stopping) remains open. Each normal detail cycle is the base read, then the active section.
+3. **Real tab switches:** finish [VIS-01](#vis-01-idle-hide-and-return) with manual Refresh against a pending return timer. With live updates enabled, check a `resync` before an overdue cycle, a newer position and the calibration deadline. Also open with live updates: a join heard before the joining window's read begins or after it completes, and returns after a slow read or during backoff. For [VIS-02](#vis-02-hide-and-return-during-work), the switch during initial startup remains open. The running-detail branch of [VIS-03](#vis-03-pause-and-nonretryable-stopping) remains open. Each normal detail cycle is the base read, then the active section.
 4. **A long-running execution:** current-page change highlight (O10), elapsed/typical duration and expected end with estimates enabled, a later Overview page (R-01), and a natural status change during a read (N-01, NOT RUN unless observed). When it ends, check the open detail's refresh and focus: a focused Pause hands focus to Refresh. Do not start a shared package to obtain it.
 5. **Retained-document return:** [CACHE-01](#cache-01-retained-document-return).
 6. **Accessibility:** check reduced motion on the VDI when practical and hear the N-10 status and refresh-progress announcements on a real screen reader. High contrast was previously tried in the office.
 7. **SQL performance pass screens** ([status](PROGRESS.md#current-status)):
    - first-page and 50-row continuation timings, SQL reads and compilation under real reader identities, starting with the [office administrator sample](#office-administrator-sql-sample-11-december-2026) for comparison;
-   - first and continuation pages of the warning and error sorts over a narrow, a wide and a months-old range, with the per-grant and a role-based reader, cold and warm;
+   - first and continuation pages of the warning and error sorts over a narrow, a wide and a months-old range (with many newer executions, as the threshold counts them too), with the per-grant and a role-based reader, cold and warm;
    - detail counts for both readers on an empty, a denied and a large execution;
    - exact and multi-package pattern History under real reader identities, including a continuation where available. Keep the driver phases and the SQL execution and compilation diagnostics used in the administrator sample.
-   - on a later visit to the upgraded server, the hinted page counts' plans and reads as the catalog grows ([plan reuse](#plan-reuse-as-messages-grow-10-december-2026)).
+   - on a later visit to the upgraded server, the hinted page counts' plans and reads as the catalog grows ([plan reuse](#earlier-results)).
 
-     The [11 December follow-up](#office-follow-up-11-december-2026) records the compatibility level and synchronous automatic statistics settings used by the [plan reuse study](#plan-reuse-as-messages-grow-10-december-2026). Refresh those settings if the source or configuration changes. Record first-page latency and reads for a real reader.
+     The [11 December follow-up](#office-follow-up-11-december-2026) records the compatibility level and synchronous automatic statistics settings used by the [plan reuse study](#earlier-results). Refresh those settings if the source or configuration changes. Record first-page latency and reads for a real reader.
 
 ## Browser procedures
 
@@ -307,230 +307,27 @@ The two SQL diagnostic replays used the same bound parameters, `NOCOUNT OFF` to 
 
 The pattern page statement accounted for 310.338 ms of the 343.868 ms spent in ODBC execution for that request. The replays executed it in 162 and 166 ms, and the first replay also compiled it for 170 ms. The request's 310 ms is close to compile plus execution, so it probably included a compile that a warm request would skip. The probe did not record compilation for the request itself, so take one more warm sample before tuning. It returned 50 rows in the wildcard scope, while the exact case returned 10 rows for one package. These observations cover the configured administrator and one catalog sample. Real Windows readers, a History continuation with SQL diagnostics and representative sampling remain open. The sanitized receipt is in `.local/reports/backend/20261211-office-admin/probe.json`.
 
-### Live updates across real tabs: 10 December 2026
-
-Headless Chrome 158 against the local SSISDB at `49959c5`, with live updates on. The server was the packaged Flask app serving the stream, its request handler and the detector as `runserver.py` does. Overview covered 1 November to 11 December 2026: 15 rows, and the explicit end keeps the first page positioned. The catalog did not change during the run. Each hidden period was a real tab switch, recorded as a pair of trusted `visibilitychange` events, and was sampled every 250 ms. Times are measured from those events. The deadline is the last read's completion plus the 30 s interval. Every list and summary request was counted, and each `resync` was matched to its own stream request.
-
-| Case | Result |
-| --- | --- |
-| First load | One list and one summary read, both at position `:1`. One stream, whose opening `resync` at `:1` made no read. Live. |
-| Early return (VIS-01), hidden 12.0 s, 14.9 s before the deadline | No read and no open stream while hidden. On return a new stream's `resync` (`:1`) arrived 17 ms after the visible event. No read followed, through 5.0 s past the deadline. Live. |
-| Overdue return (VIS-01), hidden 45.0 s, 50.1 s after the deadline | No read and no open stream while hidden. One list/summary cycle started 8 ms after the visible event. The new stream's `resync` (`:1`) arrived 8 ms into the cycle, 61 ms before it finished. The cycle reflected it, so there was no further read. Live. |
-| Join: a second window, both visible | The new window opened no stream. It heard the group's live state at `:1` 3 ms after its list read began. It made one list and one summary read, both at `:1`. It showed Live. The first window made no read, opened no new stream, and its stream stayed open. |
-
-Under reduced motion, a changed row has a steady soft background instead of the 2 s highlight. Chrome on this machine reports reduced motion, which is why the native O10 check failed on 6 December. The check now accepts either cue, provided the soft colour is opaque and the row's cells paint over neither. Normal motion needs a running 2 s `sd-row-change` animation; reduced motion needs no animation and the soft background. It records paging and read counts before it asserts. The native O10 rerun passed in headless Chrome with one user-approved local `Probe.dtsx` run (execution 65410, 60 s, Succeeded, live updates off). The row already on page two went from Running to Succeeded with the steady highlight after one list read, and Previous stayed enabled. The same run passed R-01, the running detail with VIS-03 and the focus handover (`chrome-active-final.json`). The live-updates run checked the assertion with emulated `reduce` and `no-preference`:
-- a marked row passed in both;
-- an unmarked row failed in both;
-- 2.3 s later, only the reduced-motion cue remained.
-
-NOT RUN:
-- a `resync` after the read's position or not comparable with it (a catalog change while hidden; [8 December](#resync-reads-89-december-2026) covered one with a dispatched return);
-- a `resync` before an overdue cycle;
-- a join heard before the joining window's read began, or after it completed;
-- the calibration deadline after an early return, returns after a slow read, and manual Refresh and backoff with live updates on;
-- the office return checks.
-
-VIS-01 with live updates off is the 6 December run. Evidence: `.local/reports/frontend/20261210-live-tabs/`. Codex accepted with changes in two rounds, applied.
-
-### Cohort-wide warning/error sorts: 10 December 2026
-
-At `af42a98`, with the rolled-back synthetic method of the [event-count study](#event-count-sql-study-4-december-2026). Each fixture is a cohort of window executions plus older executions outside the window, all granted to the per-grant reader. The first page of `sort=warning_count` (and `error_count` ascending) was compared across HEAD and candidates, under both identities, with rows required equal.
-
-- **Cost followed the catalog:** with the cohort fixed at 150 executions × 200 messages, adding 300,000 older messages raised the single scan's `event_messages` reads from 1,823 to 18,538. The administrator went from 401 to 1,344 ms and the reader from 718 to 2,157 ms.
-- **The optimizer's choice was unstable on small cohorts:** it sometimes scanned the messages once per cohort row. That took 4.4–6.4 s (administrator) for 15 executions in a 300,000-message catalog, and 21–31 s (reader) for 60. A 10% window took the reader 38–55 s in three runs and 2.9 s in a fourth; in the final A/B HEAD read the same 94,003 message pages there as the lookups, with no scans, and the time went to the reader's permission check (105,104 `sysowners` reads against 14,879 with the change). The 2.9 s run used one scan.
-- **Key lookups** (`FORCE ORDER, LOOP JOIN`) cost about three reads per cohort message. With uniform message density they beat the scan up to a 25% cohort share and lost from 50%: 5.5 s against 2.1 s (administrator) and 13.1 s against 2.6 s (reader) when the cohort was the whole catalog. `HASH JOIN` alone has no plan; `HASH JOIN, LOOP JOIN` still scanned per row.
-- **Change:** lookups run while the cohort holds at most a third of the visible executions, counted up to three cohorts' worth. The count ignores the window and the fence (the cohort's own highest ID), as the scan does, so a historical or filtered cohort is measured against newer executions too. Larger cohorts keep the shipped `SELECT INTO … OPTION (RECOMPILE, FORCE ORDER)`, which chose a single scan in these runs; its hints guarantee neither. The one-third threshold is provisional, between the measured 25% and 50% points. Inserting into a pre-created table there moved the reader's permission check onto every message row: 372 s at 50%.
-
-  | Fixture | Administrator: HEAD / new | Reader: HEAD / new |
-  | --- | --- | --- |
-  | 15 executions + 300,000 older messages | 4,780 / 318 ms | 6,167 / 1,147 ms |
-  | 60 executions + 300,000 older messages | 1,143 / 157 ms | 28,240 / 805 ms |
-  | 10% of a uniform 300,000-message catalog | 1,169 / 350 ms | 38,098 / 1,612 ms |
-  | 50% of the same catalog | 1,211 / 1,291 ms | 2,943 / 3,469 ms |
-  | The whole catalog (150 × 2,000) | 1,158 / 1,157 ms | 1,259 / 1,291 ms |
-
-  These runs had the fence in the count. Rerunning without it, three fixtures gave equal rows and the same branches. The reader's 60-execution and 10% cases took 0.65 and 1.6 s, and the 50% penalty was 308 ms. The final A/B used `warning_count` descending; `error_count` ascending was compared once per fixture against an earlier form of the change, with equal rows.
-
-- **Cost of the rule:** the reader pays the view's permission check for each counted execution, about 0.3 ms each (451 ms for 1,537). That is the +0.5 s (+18%) at 50% (+0.3 s in the rerun), with identical message reads. Execution share stands in for message share, so uneven density can choose the slower of the two plans. For example, 38% of executions holding 9% of the messages took the fallback (about 1.2 s, against 0.37 s with lookups); sparse grants can do the same for a small cohort. If the wide-range cost shows in the office, benchmark skipping the count above a measured cohort size.
-
-Native execution-query tests cover both branches against an independent control, including a one-third boundary case over two pages in both directions that asserts which branch ran. NOT RUN: the office catalog (first and continuation pages under per-grant and role-based readers, cold and warm, with reads and compilation, and a historical window with many newer executions), reader operator plans and rows read, sparse grants, SQL Server 2016–2019, many principals, other densities between 25% and 50%, catalogs with very many lightly logged executions, and concurrent writes. Codex accepted with changes, applied. Evidence: `.local/reports/backend/20261210-cohort-sorts/`.
-
-### Plan reuse as messages grow: 10 December 2026
-
-At `1f6932b`, with the rolled-back synthetic method of the [event-count study](#event-count-sql-study-4-december-2026) on the local SQL Server 2022 (compatibility level 160; automatic statistics update on and synchronous). Seven cases were each compiled on a small catalog (2,315 messages and 150 added executions), once by the administrator and once by the per-grant reader: the ID page, the ordered page by `created_at`, and the `duration_seconds` and `logging_level` page counts (51 rows each); exact History (13 rows) and three-package pattern History (37 rows); and detail counts. Messages were then added in steps to 0.5, 0.95 and 1.05 of the automatic statistics threshold of `operation_messages`, then 0.95 of the next one, then 20,000 and 100,000 more. At each step the cached entries ran beside fresh entries compiled by each identity. Messages went either to every added execution or only to executions outside the measured page. The reader sees only granted executions, so its ordered and `logging_level` pages differed from the administrator's; both pages were kept free of added messages.
-
-- **Below a threshold** cached and fresh page and History entries used the same access methods on the message tables and returned the same rows within each identity, with small differences in reads (at most 96 `event_messages` pages) and spools. Detail counts kept their cached seeks (3 reads for an execution without messages), while fresh entries scanned `operation_messages` (96–116 reads, warm medians up to 6 ms) until the statistics update.
-- **Past each threshold** each cached entry was observed to recompile its count statement once, on its next run, then took the fresh access methods and was reused. That run reported 156–806 ms (administrator) or 97–322 ms (reader) of parse-and-compile time. The recompile cause was not captured. No cached entry was evicted during the runs.
-- **The small-catalog page plans read every message:** the list cases tested and pattern History, but not exact History. For the ID page: up to 3,229 messages it scanned the operation-message index once and sought `event_messages` per message. Cached administrator reads went from 7,098 to 9,888 with no messages on the page (medians 21–54 ms administrator, 156–359 ms reader). Between 3,229 and 3,327 messages, at the first recompile, it switched to seeking per page row. With messages only outside the page it then read no `event_messages` pages up to 124,434 messages (administrator 7–28 ms, reader 115–277 ms). The other cases' off-page `event_messages` reads also stayed flat from their switch; the ordered and `logging_level` pages kept constant reads for their real executions' messages.
-- **Shared across identities:** an entry compiled by one identity ran for the other without compiling. For each running identity, reads did not depend on the compiling identity. The administrator ran first at each step, so a statistics update triggered by the reader is untested.
-
-No SQL change for these seven cases. Synchronous automatic statistics update bound reuse to one threshold of growth, so the [next office run](#next-office-run) records those settings. A new or purged catalog can start from other statistics. The rolled-back rows remain in the local message-table statistics until a compile that uses them updates them. NOT RUN: the office catalog, SQL Server 2016–2019, asynchronous or disabled automatic statistics update, recompile causes, and writes during a recompile. Also not run: other ordinary sorts, ascending orders and continuation pages. Evidence: `.local/reports/backend/20261210-plan-reuse/`.
-
-### Resync reads: 8–9 December 2026
-
-Frames are served by the page's read position ([client](ARCHITECTURE.md#client); `a64b694`). A build of the working tree in Chrome against the local SSISDB with live updates on: the stream opened inside the first list read, and the page made one list and one summary read and showed Live. Before the change, the same ordering made two of each in a controlled HTTP/SSE run (6 December). The avoided cycle is estimated at one list and one summary read, 0.6–0.7 s on the local catalog. The response header adds one in-process lock per request and no SQL. A visibility flip reopened the stream with `resync` and made no read. Authored +5,441 B.
-
-On 8 December, at `a64b694`, a user-approved local `Probe.dtsx` run (execution 21175) raced the stream. The default Overview read at position 1 while hidden, and the run's creation reached position 3. On a dispatched return, the `resync` at 3 brought one read that showed the run. The regular 30 s read followed while the row was active; the run's end brought one more read and Succeeded, then the calibration held further reads. In the office on 9 December, the first Overview load read the list and the summary once each (the user's check). Receipt: `.local/tmp/resync-20261208-01/browser-receipt.md`; reviews: `.local/reports/reviews/20261208-resync-sol/`.
-
-### Local browser follow-ups, 6 December 2026
-
-Packaged build of `58ffb60`, Windows 11 22H2 (22621.3593), Chrome 158.0.8127.108, Python 3.14.10, SQL Server 2022 and ODBC Driver 17. The loopback Flask preview served root and `/dashboard`. Native checks used the local administrator with events, values, override values and active estimates enabled. Live updates were off for the native checks. Controlled HTTP and SSE responses exercised timing and error cases in the same packaged frontend. The run covered headed Chrome navigation and headless browser automation. Tab switches used the browser's tab activation with trusted `visibilitychange` events.
-
-| Check | Result |
-| --- | --- |
-| Overview and SQL-pass screens | Last 180 days returned 25 rows then 2 in default ID order. Next sent the returned cursor and reused the page bounds. Previous restored the first page. Creation time, package, warning count and error count rendered in the server's returned order in both directions under `/dashboard`. Exact Package applied with Enter. |
-| Detail and History | All six permitted sections loaded under the prefix. Home selected Events from History. The History chart added zero requests. Light and Dark applied, and the prefix-aware Legacy detail link returned 200. Standalone History made zero reads before scope submission. Exact History returned 11 rows. LIKE returned 27 rows across three packages. |
-| Desktop browsers and width | Chrome 158 and Edge 152.0.4191.66 kept horizontal overflow inside focusable table regions on all three screens at 1280, 768 and 360 px. The Created popover fit at 360 px. Firefox 153.8.0 loaded the prefixed Overview, advanced to five rows on page two, opened detail, and loaded History. This was after the fixture runs added three records. |
-| VIS-01, native Overview | Three early round trips made zero extra reads. The original timer fired after 30,003 ms. With the tab hidden for 31.5 s, zero reads started. It requested the same cursor 12 ms after return and ran one list/summary cycle. Manual Refresh after an early return started its read in 7 ms. |
-| VIS-02, controlled delay | A held list completed after return, a held summary completed while hidden, and each case had one serial list/summary cycle. With rapid real switches, the summary-only retry made one request. A late initial read did not replace the new sort selection. |
-| VIS-03 and Browser-01 failures | Running native detail preserved pause through a tab switch and a separate 31 s visible wait with zero automatic detail reads. Manual refresh preserved pause and resume made one base read. With controlled responses, a 503 kept the prior page and retried the cursor. A 403 cleared rows and made zero requests on return after 31.5 s hidden. Retry kept the selection and opened page one. An expired cursor made one 400 response and one successful first-page read. |
-| CACHE-01 | Three fresh documents on Back. Paused and unpaused Overview returned to page one with the saved setting, and detail reopened its Parameters fragment. Each return fetched one document. Chromium reported `no-store` on the shell and API requests and `BrowsingInstanceNotSwapped`. The retained-document path stays NOT RUN. |
-| R-01, estimate and completion | Three bounded runs of the existing local `Probe.dtsx` all succeeded. The first browser pass reached the run while pending and the second had desktop visibility interference. The last pass observed 3.18 → 5.96 s of elapsed time on page two with the same cursor and `as_of`. Overview and detail displayed the estimate from five successful runs. When detail reached Succeeded, it showed Ended and moved focus from Pause to Refresh. On Overview page two the same row went from Running to Succeeded and received `data-changed`. The O10 check still failed: the local Chrome requested reduced motion, so the row had no highlight animation, and the check stopped before confirming that Previous stayed enabled and that only one read was made. The native O10 highlight stays open. |
-| N-01 and reversed timing, controlled rows | A warning-count page requested Running and rendered a Succeeded row, with polling still on. The reversed row stayed in Overview and detail. Detail showed both timestamps and an unknown duration. A native status transition within one read and a native reversed row stay NOT RUN. |
-| Reduced motion and forced colors, emulated | Reduced motion removed the refresh spinner animation and the changed-row animation while leaving a background highlight. Forced colors displayed the failed row's 3 px solid edge marker. Screen-reader announcements stay open. |
-| F003 and Tokyo boundary | After one click on a Timeline point, Status stayed open and Done left focus on the Timeline SVG group. In `Asia/Tokyo`, the list rejected a 200 response whose start timestamp was valid on the wire but projected to local year 10000. A date-only end of 31 December 9999 made zero requests and prompted for an earlier date even though the exclusive UTC bound `9999-12-31T15:00:00Z` fits. |
-| Extra live-update reads, controlled SSE | A `resync` arriving during the initial list produced two lists and two summaries. A `resync` arriving just after an overdue return read started produced the same counts. Each added one full cycle. The extra cycle took 3–4 ms on the controlled loopback server. The joined-tab variant and the database cost of the extra cycle remain unmeasured. |
-
-The production build and all 802 Node tests passed. Python discovered 623 tests with 32 opt-in native skips. A focused SQL Server run of `tests.native.test_execution_queries` and `tests.native.test_history_queries` passed all 10 tests using connection-local fixtures. Private receipts are under `.local/reports/frontend/20261206-browser-acceptance/`. The managed office profile, representative reader and production workload, mobile Safari and Chrome with the address bar shown and hidden, and screen-reader checks remain open.
-
-### Event-count SQL study: 4 December 2026
-
-At `dfc8fec`, with synthetic executions, messages and per-operation grants inserted into the local SSISDB inside an always-rolled-back transaction; shipped SQL run as the administrator (actual plans) and as `dashboard_limited` (IO/TIME).
-
-- **Cause:** the page's warning/error count merge-joined each page row's messages with an unseeked clustered scan of `internal.event_messages` from its first row (150 executions × 200 messages: 51 scans, 1,644,291 rows, 1,367 ms). No index covers `event_name` or `message_type` by operation.
-- **Cost follows the whole table:** with the same 51-row page and older messages growing from 32,241 to 332,241, the page went from 1,236 to 13,679 ms (administrator) and 8,455 to 16,940 ms (per-grant reader). Each request also compiled 160–330 ms.
-- **Change:** a pre-created `#page_counts` and `OPTION (FORCE ORDER, LOOP JOIN)` without `RECOMPILE`: 54–105 ms and 296–442 ms, a constant 31,238 event reads, no recompilation, equal results. History's count went from 1,707 to 142 ms.
-- **Rejected:** hash or merge-free hints, `FORCESEEK` on the view, a per-execution message-ID range and `NO_PERFORMANCE_SPOOL`.
-- **Office run of the change (`6488aa5`, `--days 360`, 136 executions, 50-row pages):**
-
-  | Read | p95 0 / 4 streams, before | p95 0 / 4 streams, after | Database-call p95 after, 0 streams |
-  | --- | --- | --- | --- |
-  | Execution page | 1,363.9 / 1,354.0 ms | 165.8 / 167.0 ms | 137.0 ms |
-  | History, exact package (13 rows) | 113.4 / 114.0 ms | 84.3 / 84.3 ms | 60.3 ms |
-  | Summary | 36.3 / 36.1 ms | 37.0 / 36.8 ms | 9.5 ms |
-
-NOT RUN: office attribution by statement, reader plans, SQL Server 2016, concurrent, interleaved and Scale Out logging, pattern History in the office, and the screens. The cohort-wide warning/error sorts: [later record](#cohort-wide-warningerror-sorts-10-december-2026). Detail counts: [next record](#detail-event-counts-5-december-2026). Evidence: `.local/reports/backend/20261204-sql-perf/`; reviews `.local/reports/reviews/20261204-sql-perf-sol/` and `20261204-sql-perf-branch-sol/`.
-
-### Detail event counts: 5 December 2026
-
-At `0c14d5c`, the detail page's five counts (`api-execution-event-counts.sql`) were measured with the same rolled-back synthetic method as the [event-count study](#event-count-sql-study-4-december-2026).
-
-- **Catalog size does not matter:** a 200-message execution read 612 `event_messages` pages at 32,241, 92,241 and 332,241 total messages (seek by operation, then per-key seeks).
-- **The per-grant reader paid once per message:** for `dashboard_limited` (operation grants, no `ssis_logreader`) the view's permission branch ran for every message row (`sysowners` 4 reads per row): 5.9 s for 20,000 messages and 28.5 s for 100,000, against the default 30 s query timeout. The administrator and `ssis_logreader` took 0.4–0.6 s and 2.3–2.5 s.
-- **Change:** `OPTION (FORCE ORDER, LOOP JOIN)`. In the SQL Server 2022 plan the permission check still runs per message, but reuses the reader's principal rows from a lazy spool: `sysowners` reads were 7 for every non-empty target (4 without messages), also when the reader compiled the plan first.
-
-  | Identity | 200 / 20,000 / 100,000 messages, before | after |
-  | --- | --- | --- |
-  | Administrator | 37 / 436 / 2,526 ms | 35 / 542 / 2,462 ms |
-  | `ssis_logreader` | 48 / 552 / 2,325 ms | 39 / 529 / 2,274 ms |
-  | Per-grant reader | 56 / 5,885 / 28,520 ms | 28 / 613 / 3,562 ms |
-
-  Counts were equal for every identity and target, including an execution without messages and matching duplicate and memory heuristics. From 32,241 to 332,241 total messages the 200-message target kept the same plan shape and 612 `event_messages` reads; plan reuse across statistics changes was not established.
-- **Rejected:** `RECOMPILE` (still per-row lookups, and full scans of both message tables for the large execution), grouping by operation, `LOOP JOIN` alone, `HASH JOIN` (no plan), the legacy cardinality estimator and a warning/error-only filter (all still looked up principals for every row).
-
-NOT RUN: the office, SQL Server 2016–2019, many principals or permission rows and Scale Out messages. The legacy KPI query (`package-kpi.sql`) is out of scope: no legacy updates are planned. Evidence: `.local/reports/backend/20261205-detail-counts/`; review `.local/reports/reviews/20261205-detail-counts-sol/`.
-
-### Stream latency runs in the office: 4 December 2026
-
-Two valid decision runs at `b75f4fc` on the office PC (SQL Server on another machine), 7,200 reads each, all paired.
-
-| Run | Execution page p95, 0 / 4 streams | p95 ratios (page, summary, History) |
-| --- | --- | --- |
-| Python 3.11.2, `--days 180`, 38-row pages | 1,121.0 / 1,088.7 ms | 0.971, 1.005, 0.971 |
-| Python 3.14.10, `--days 360`, 50-row pages | 1,363.9 / 1,354.0 ms | 0.993, 0.994, 1.005 |
-
-Almost all of the page's time was in its two database calls (median 1,298.5 ms in the second run). The first run had seven slow reads in one 4-stream block; the second had no such cluster, but one isolated 350.7 ms History read with streams. **The user counted budget 18 as met** after the first run and moved the 1 s page target to the SQL performance pass. NOT RUN: browsers, concurrent clients, frames during timed reads, production servers. Evidence: `.local/reports/frontend/20261203-p53f2-capacity/budget18-office-20261204/` and `-run2/`.
-
-### P5.3f budgets 1–2 on the native pages: 4 December 2026
-
-At `5f1fbd0`, Probe.dtsx ran 8 times in the local catalog while Overview, History and a detail page ran on `page_probe.py` with the real detector polling every 5 s.
-
-- Budget 1: 53 polls 5.004–5.420 s apart, none failed; database call median 8.3 ms, maximum 420 ms.
-- Budget 2: 24 changes gave 17 frames. Change to frame p95 5.18 s (max 5.43 s), timed from the later of the catalog stamp and the start of the last poll that had not seen the change; from catalog stamps alone 6.83 s, all of the excess in running changes timed from `start_time`, which is stamped while still queued.
-- Frames reached all three pages within 18 ms; change to completed refresh p95 5.67 s (Overview) and 5.66 s (History), one read per frame; detail pages showed Ended within 32 ms of the ended frame.
-
-NOT RUN: long-running, failed or cancelled executions, other packages, reader identities, a busy catalog, production. Evidence: `.local/reports/frontend/20261204-p53f3-native/`.
-
-### P5.3f capacity and API latency: 3 December 2026
-
-**Budget 17**, Overview tabs in one group (Chromium, HTTP/1.1, six connections per host):
-
-| Tabs | Longest wait with the stream: refreshes / loads | Reads waiting > 50 ms | Stream opening after the reads | Longest wait, no stream |
-| --- | --- | --- | --- | --- |
-| 1 | 4.1 / 4.4 ms | 0 of 28 | 1.6 ms | 2.2 ms |
-| 6 | 533 / 933 ms | 19 of 168 | 284 ms | 49.5 ms |
-| 7 | 457 / 1,222 ms | 43 of 196 | 303 ms | 317 ms |
-
-Phases: changes refreshing every tab with the stream open; reloads of every tab, so the stream opened beside the snapshot reads; the same reloads with the stream refused (503) as a control; then the stream opening after the snapshot reads, when the probe reopened it 32.1–32.7 s after the last no-stream load. One stream served every count and the only 503s were the nine intended in the control; threads peaked at 15, and the detector's polls (131 in 11 minutes) were counted apart from the 680 page reads. Each long wait was consistent with waiting for a connection another read released (not proven); the longest read took 2.47 s, inside the 30 s deadline. With live updates a load reads the list and summary twice, because the opening `resync` arrives during the first read.
-
-**Budget 18** on the development server with 3-row pages: the decision run (12 quartets) gave p95 ratios of 1.06, 1.29 and 1.34 (execution page, summary, History), unstable between halves. Follow-up checks on a server with the product's 1 s reader check and the streams in a separate process gave 0.94–1.02 (History now returned 11 rows instead of 3); a 15 s reader-check server gave 0.65–1.01; only in-process reader threads reproduced History's excess (1.31). The cause is undetermined. The user counted the budget as met after the first [office run](#stream-latency-runs-in-the-office-4-december-2026); the second, on full 50-row pages, added evidence. NOT RUN: visible-window background tabs, browsers other than Chromium, HTTP/2 or a proxy, production. Evidence: `.local/reports/frontend/20261203-p53f2-capacity/`.
-
-### P5.3f recovery and transport: 3 December 2026
-
-At `5f1fbd0`, Overview and History on `page_probe.py` with a 5 s fake-catalog detector.
-
-- A cut before a frame's blank line reconnected with the previous cursor and replayed the change; after it, reopened with `{"ids":[]}` and no read. A generation change or a 1,100-event log overflow gave one `resync`. `removed` gave one frame.
-- A detector restart or bad poll made the stream end with `stale`; pages polled and recovered on the 30 s probe. A `stale` arriving after a probe's opening `resync`, while its refresh was in flight, left both pages on Polling once that read completed; the next probe and its refresh made them Live. A failed refresh retried after 31 s.
-- Extra reads (one each) came when a frame arrived during a read already under way: a `resync` just after an overdue 30 s read began, or a change frame during History's first load.
-- 20 changes: 20 frames and 20 reads per page; change to frame p95 4.76 s; change to refresh p95 5.06 s (Overview) and 4.82 s (History).
-- Transport: opening frame 5–13 ms after the source; heartbeats 15.001–15.017 s; normal end at 300.007 s and reconnect 1.011 s later; calibration 5 min after the last full read; slot released 0.01–0.25 s after the response closed for the ten streams with a logged close (lifetime, `stale`, a cut after a frame, a probe's shutdown, a page closing its source); after the cut before a blank line it was back 14 ms after the page saw the error.
-
-- Initial loads: P5.3f left them at 41,156 / 45,031 / 36,995 B. That is +3,936 / +4,043 / +3,914 B over the [1 December figures](#page-load-baseline), within 65,536 B.
-
-Evidence: `.local/reports/frontend/20261203-p53f1-recovery/`.
-
-### P5.3d client stream: 3 December 2026
-
-`web/src/change-stream.js` in Chromium 156 against the `runserver.py` handler at `57fbaa0`:
-
-- Budget 8: an unanswered stream fell back to polling 10.011 s after its source opened (up to 11.0 s in background tabs, whose timers ran late).
-- Budget 15: one GET per probe and one HEAD per failed probe (a timeout or a closed source; `stale` goes straight to polling without one) across six tabs; probes at 31 and 61 s; a HEAD 403 stopped probing in every tab.
-- Budget 16: the next source opened 1–3 ms after each of 12 hides 1.3 s apart (one server stream) and within 9 ms after each of 10 hides 0.6 s apart (two while one was reclaimed), handover 2 ms after a reload's `pagehide`, no stream within 2.5 s of every tab hiding, no refusal in a burst of five handovers.
-
-The probe found that leaving a page fires `error` just before `pagehide`, and that closed streams kept their slots until the next heartbeat (fixed in `57fbaa0`). Visibility was scripted (the pane does not hide a background tab): hides set `visibilityState` and dispatched `visibilitychange`; locks, channel and streams were the browser's own. NOT RUN: real hidden tabs in a visible window, two windows, other browsers, BFCache restores, budget 15's 120–300 s steps in a browser (Node tests cover them), the browser's six-connection limit as the cause of a blocked handshake (the budget 8 case used a stream the server never answered). Evidence: `.local/reports/frontend/20261203-p53d-client-stream/`.
-
-### P5.3c detector SQL cost: 3 December 2026
-
-At `0044fa6` on connection-local sources of 2,000, 20,000 and 100,000 executions, 30 samples per case:
-
-- Polls (budget 3): idle polls read no execution rows; every sample under 100 ms (slowest 59 ms). The heaviest state (512 tracked IDs plus a full window of new executions) read 1,387 pages at 20,000 and 2,059 at 100,000.
-- Seeds (budget 4): 992 pages at 100,000 (slowest 88 ms); with 256 carried gaps 1,504 pages. Its slowest sample was 211 ms against the 200 ms target in the first run (which kept only minimum, median and maximum) and 69 ms in the follow-up, where all 30 samples stayed under 200 ms.
-- Soak: 30 minutes against the local SSISDB, one seed (80 ms) and 359 polls without error (p95 20.8 ms).
-
-Both worst cases exceeded the first page caps (2,000 and 1,500). The poll case met its 100 ms target. The seed case exceeded 200 ms at least once in the first run (211 ms) and met it in all 30 samples of the follow-up. On 7 December the user raised the caps to 2,200 and 1,600 and kept the time targets. NOT RUN: a busy or 100,000-execution real catalog, reader identities, concurrent writers at volume, a longer soak or one with reseeds, and SQL timings on the real catalog. Evidence: `.local/reports/backend/20261203-p53c3-detector-sql/`.
-
-### P5.3c stream budgets: 3 December 2026
-
-At `7161098` on the `runserver.py` entry over Windows loopback, fake detector catalog, default settings except where noted; the reader cases used a 60 s lifetime:
-
-| Budget | Result |
-| --- | --- |
-| 5, freshness 15 s | Unhealthy 14.98 s after polls began failing; `retry: 30000` and `stale` at 15.003 s |
-| 6, heartbeat 15 s | 15.003–15.010 s apart (no proxy) |
-| 7, lifetime 300 s | Ended at 300.012 s with `retry`; Chrome reopened 1.02 s later with its old ID |
-| 9, four streams | The fifth got 503 with `Retry-After: 5` |
-| 10, 1,000-event log | A 1,100-event-old cursor got one `resync` |
-| 12, progress 30 s | With the output cap raised so that writes block: stopped, slow and trickling readers' writes ended 29.996–30.011 s after the last completed write |
-| 13, reclaim 30 s | Slot, thread and connection entries back 0.03–0.28 s after the end, or 5.08–5.17 s with the close wait; with a 64 KiB cap and a 16 KiB reader buffer, a stream left about 39.6 KB unsent, which the reset discarded |
-
-NOT RUN: proxy idle timeouts (budget 6, hosting hold), a reader blocked under the default output cap, a browser that keeps its source open after `stale` (`retry: 30000`), other platforms, packet loss. Evidence: `.local/reports/backend/20261203-p53c2-stream-budgets/`.
-
-### P5.3a stream probes: 2 December 2026
-
-On the loopback prototype (`3c04414`, Werkzeug 3.1.9, Windows):
-
-- Chromium reopened the same `EventSource` 1,005–1,019 ms after each normal end with its last event ID, and a change made in the gap arrived in the opening frame. A 503 closed the source for good. After `stale` (empty ID) it kept reopening without a cursor.
-- A reader that never read accepted 0.46–2.3 MB before a write blocked, more than the 256 KiB output cap, and Werkzeug sets no send timeout: at the default cap a flood ended without blocking, but with the cap raised to 64 MiB one blocked stream outlived its lifetime by 40 s. A send timeout armed before each chunk with what remained of the 30 s progress deadline, and a handler-owned abortive close, ended stopped, slow and trickling readers 30.01 s after their last progress; slot, thread and socket handle were back within 0.2 s and both connection entries gone by the next 0.4 s sample. The development-server write path arms it before every write instead, which these runs do not cover.
-- A graceful close at a silent reader left a `FIN_WAIT_2` entry for about two minutes, and unsent bytes in `FIN_WAIT_1` for 300 s; resetting every ended stream removes both.
-
-Evidence: `.local/reports/backend/20261202-p53a-probes/`.
-
 ### Earlier results
 
-One line per record; the full records are at `718fb00:docs/API_ACCEPTANCE.md`, and those up to 15 November with all intermediate tables at `6180174`.
+One line per record, newest first. The full records through 10 December are at `6197a34:docs/ACCEPTANCE.md`; earlier ones are at `718fb00:docs/API_ACCEPTANCE.md`, and those up to 15 November with all intermediate tables at `6180174`. Open checks from these records are on the [next office run](#next-office-run) and under the [gates](PROGRESS.md#acceptance-gates).
 
 | Date | Record | Outcome |
 | --- | --- | --- |
+| 10 Dec | Live updates across real tabs, headless Chrome against the local SSISDB (`49959c5`) | An early return (hidden 12 s) made no read; an overdue one (hidden 45 s) made one cycle 8 ms after showing, which reflected the new stream's `resync`. A second visible window joined without a stream and made one list and one summary read. The O10 check accepts the steady reduced-motion highlight as well as the 2 s animation; its native rerun, with live updates off, passed with one local `Probe.dtsx` run (execution 65410). Evidence `.local/reports/frontend/20261210-live-tabs/` |
+| 10 Dec | Cohort-wide warning/error sorts (`49959c5`) | Small cohorts sometimes scanned the messages once per cohort row (per-grant reader 21–31 s); a 10% window spent 38–55 s in the reader's permission checks. Key lookups now run while the cohort holds at most a third of the visible executions, counted without the window or the fence; the threshold is provisional, between the measured 25% and 50% points. The reader's 28.2 and 38.1 s cases fell to 0.8 and 1.6 s (0.65 s in a rerun) with equal rows; at 50% it pays 0.3–0.5 s more. NOT RUN also: sparse grants, other densities, concurrent writes. Evidence `.local/reports/backend/20261210-cohort-sorts/` |
+| 10 Dec | Plan reuse as messages grow (`1f6932b`; records `cdd5efc`, `af42a98`) | Seven page, History and detail-count cases under both identities, at compatibility level 160 with synchronous automatic statistics update: below a statistics threshold a plan compiled on a small catalog did similar work to a fresh one, though the small-catalog page plans read every message until the switch to per-row seeks; past each threshold it recompiled once (97–806 ms), then matched. No SQL change. NOT RUN also: continuation pages, ascending orders, a reader-triggered update, asynchronous or disabled updates, concurrent writes |
+| 8–9 Dec | Resync reads (`a64b694`) | A `resync` the last read reflects costs no read: the first load made one list and one summary read instead of two of each (an estimated 0.6–0.7 s avoided locally). A local `Probe.dtsx` run (21175) racing the stream brought one read per change. The office's first load read each once |
+| 6 Dec | Local browser follow-ups (`58ffb60`) | Native Overview, detail and History under `/dashboard`; Chrome and Edge at 1280, 768 and 360 px, Firefox navigation; VIS-01–03, CACHE-01 fresh Back, R-01 with estimates and completion focus, controlled N-01 and reversed timing, emulated reduced motion and forced colors passed. F003 failed here and passed after `f54062b`. Limits: in `Asia/Tokyo` the list rejects a start that projects to local year 10000, and a date-only end of 31 December 9999 is refused. Evidence `.local/reports/frontend/20261206-browser-acceptance/` |
+| 5 Dec | Detail event counts (`7bc957e`) | Their cost does not follow the catalog, but a per-grant reader paid the view's permission check per message (28.5 s for 100,000). With `OPTION (FORCE ORDER, LOOP JOIN)` the check still runs per message, but a spool holds `sysowners` to 7 reads per non-empty target: 3.6 s, with equal counts. NOT RUN also: many permission rows, concurrent or interleaved logging, Scale Out messages |
+| 4 Dec | Event-count SQL study (`6488aa5`) | The page's warning/error count merge-joined each page row's messages with a scan of `event_messages` from its start, so cost followed the whole table. A pre-created count table and `OPTION (FORCE ORDER, LOOP JOIN)` without `RECOMPILE`: office execution page p95 1,363.9 → 165.8 ms without streams and 1,354.0 → 167.0 ms with four, exact History 113.4 → 84.3 ms. Evidence `.local/reports/backend/20261204-sql-perf/` |
+| 4 Dec | Stream latency in the office (`b75f4fc`) | Two runs of 7,200 paired serial reads: p95 ratios with four streams 0.971–1.005. The user counted budget 18 met and moved the 1 s page target to the SQL pass. NOT RUN: frame traffic, concurrent clients |
+| 4 Dec | P5.3f budgets 1–2 on the native pages (`5f1fbd0`) | Polls 5.004–5.420 s apart, database median 8.3 ms. Change to frame p95 5.18 s from the start of the first poll that could see the change (6.83 s from catalog stamps, where running executions are stamped while queued); change to completed refresh p95 5.67 s (Overview) and 5.66 s (History). NOT RUN: a busy catalog, reader identities |
+| 3 Dec | P5.3f capacity and API latency (`5f1fbd0`, reported in `c004634`) | Budget 17 in Chromium over HTTP/1.1: one Overview tab's reads waited at most 4.4 ms with the stream, six 933 ms and seven 1,222 ms (loads). Budget 18's development-server ratios were unstable; the office run settled it |
+| 3 Dec | P5.3f recovery and transport (`5f1fbd0`) | Against a fake catalog: cuts, generation changes, log overflow, `stale` and detector restarts recovered as designed; 20 changes gave 20 frames and 20 reads per page; heartbeats 15.00–15.02 s, lifetime 300 s; initial loads 41,156 / 45,031 / 36,995 B |
+| 3 Dec | P5.3d client stream (`57fbaa0`) | Budgets 8, 15 and 16 met with scripted visibility: fallback 10.0 s; one GET per probe and one HEAD after a timed-out or closed probe, probes observed to 61 s; handover 1–9 ms. Closed streams kept their slots until the next heartbeat (fixed) |
+| 3 Dec | P5.3c detector SQL cost (`0044fa6`) | Idle polls read no execution rows, all under 100 ms. At 100,000 executions the worst poll read 2,059 pages and the worst seed 1,504, over the first caps; the user raised them to 2,200 and 1,600 on 7 December. The slowest seed took 211 ms against the 200 ms target in the first run and 69 ms in the rerun. A 30-minute soak: 359 polls, p95 20.8 ms. NOT RUN: a busy or 100,000-execution real catalog, longer or reseeding soaks |
+| 3 Dec | P5.3c stream budgets (`7161098`) | Budgets 5, 6 (without a proxy), 7, 9, 10, 12 (with the output cap raised so writes block) and 13 met on loopback. Proxy idle timeouts wait for hosting |
+| 2 Dec | P5.3a stream probes (`3c04414`) | Chromium reopens about 1 s after a normal end with its last event ID. Werkzeug has no send timeout, so the shipped handler bounds each write and resets ended streams |
 | 22 Nov | P5.2 stream prototype (`5a0a6a3`) | Loopback SSE on threaded Werkzeug; six streams in one browser starved other requests to the origin, which led to one stream per browser |
 | 20 Nov | Ordinary-sort logging lookup (`8413d7e`) | Grouped system `LOGGING_LEVEL` lookup; no duplicate execution rows in 20 fixture cases. NOT RUN: actual plans and operator rows read, a naturally occurring duplicate, 100,000 rows, an office catalog |
 | 16–17 Nov | Parameter scope order and filter (`e59b400`, `0c57c40`) | Two-part seek on `object_type, execution_parameter_id`; `scope` filter bound to the cursor; reads unchanged unfiltered. NOT RUN: plans and compile time, a real catalog with scopes interleaved by ID, hundreds of parameters per execution, an office catalog |
@@ -546,6 +343,7 @@ One line per record; the full records are at `718fb00:docs/API_ACCEPTANCE.md`, a
 | 18 Oct | C8.2b.2b observations and text | Oracle-equal DTOs; a 200-row maximal-text Events page reaches 43,238,902 bytes |
 | 17 Oct | C8.2b.2a cardinality (`9bd7a9c`) and C8.2b.3 remedies (`ce8d04e`) | 20,000 executions: ordinary-sort SQL p95 303–584 ms, calculated sorts 4.7–5.9 s before narrow cohorts, cached ID selection and event join order |
 | 16–17 Oct | C8.2b.1 baseline and review replay (`9bd7a9c`) | 2,000 schema-validated responses over all fourteen operations; 1,249 native assertions |
+
 
 ## Legacy and backend checks
 
