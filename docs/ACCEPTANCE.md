@@ -23,17 +23,20 @@ Previously reported office environment (9 December 2026): Windows 11 Enterprise 
 
 The [10 December office run](#office-browser-run-10-december-2026) and [11 December follow-up](#office-follow-up-11-december-2026) record the observed subcases. Repeat the open subcases when their required conditions are available.
 
+These checks follow the Phase 5 close-out and do not block it (the user, 11 December 2026).
+
 1. **Before starting a preview:** use `LIVE_UPDATES_ENABLED` in the office configuration. Either old name (`CHANGE_DETECTION_ENABLED` or `CHANGE_STREAM_ENABLED`) stops startup. Record the serving backend revision, the SQL visibility scope, and the Python executable path, architecture, pip and `pyodbc` versions. If the browser or build changes, record the full Edge version (`edge://version`; the office policy requires the latest Edge), Windows version, profile management, application prefix and API capabilities again. Choose a creation range with at least two pages.
 2. **Windows 11 walkthrough follow-ups:** repeat the managed-browser failures when the browser or candidate changes. The [11 December follow-up](#office-follow-up-11-december-2026) covers prefix startup and deep links, green Polling with live updates disabled, a controlled denial and native cursor expiry. The 10 December run covered the title row, Live and fallback colours, narrow dropdown, summary layout and focus through a History poll. Use [BROWSER-01](#browser-01-target-environment) and the [screen checks](#screen-checks).
 3. **Real tab switches:** finish [VIS-01](#vis-01-idle-hide-and-return) with manual Refresh against a pending return timer. With live updates enabled, check a `resync` before an overdue cycle, a newer position and the calibration deadline. For [VIS-02](#vis-02-hide-and-return-during-work), the switch during initial startup remains open. The running-detail branch of [VIS-03](#vis-03-pause-and-nonretryable-stopping) remains open. Each normal detail cycle is the base read, then the active section.
 4. **A long-running execution:** current-page change highlight (O10), elapsed/typical duration and expected end with estimates enabled, a later Overview page (R-01), and a natural status change during a read (N-01, NOT RUN unless observed). When it ends, check the open detail's refresh and focus: a focused Pause hands focus to Refresh. Do not start a shared package to obtain it.
 5. **Retained-document return:** [CACHE-01](#cache-01-retained-document-return).
 6. **Accessibility:** check reduced motion on the VDI when practical and hear the N-10 status and refresh-progress announcements on a real screen reader. High contrast was previously tried in the office.
-7. **SQL performance pass screens** ([progress](PROGRESS.md#next-actions), item 47):
+7. **SQL performance pass screens** ([status](PROGRESS.md#current-status)):
    - first-page and 50-row continuation timings, SQL reads and compilation under real reader identities, starting with the [office administrator sample](#office-administrator-sql-sample-11-december-2026) for comparison;
    - first and continuation pages of the warning and error sorts over a narrow, a wide and a months-old range, with the per-grant and a role-based reader, cold and warm;
    - detail counts for both readers on an empty, a denied and a large execution;
    - exact and multi-package pattern History under real reader identities, including a continuation where available. Keep the driver phases and the SQL execution and compilation diagnostics used in the administrator sample.
+   - on a later visit to the upgraded server, the hinted page counts' plans and reads as the catalog grows ([plan reuse](#plan-reuse-as-messages-grow-10-december-2026)).
 
      The [11 December follow-up](#office-follow-up-11-december-2026) records the compatibility level and synchronous automatic statistics settings used by the [plan reuse study](#plan-reuse-as-messages-grow-10-december-2026). Refresh those settings if the source or configuration changes. Record first-page latency and reads for a real reader.
 
@@ -321,7 +324,7 @@ Under reduced motion, a changed row has a steady soft background instead of the 
 - 2.3 s later, only the reduced-motion cue remained.
 
 NOT RUN:
-- a `resync` after the read's position or not comparable with it (a catalog change while hidden; [8 December](PROGRESS.md#next-actions) covered one with a dispatched return);
+- a `resync` after the read's position or not comparable with it (a catalog change while hidden; [8 December](#resync-reads-89-december-2026) covered one with a dispatched return);
 - a `resync` before an overdue cycle;
 - a join heard before the joining window's read began, or after it completed;
 - the calibration deadline after an early return, returns after a slow read, and manual Refresh and backoff with live updates on;
@@ -362,6 +365,12 @@ At `1f6932b`, with the rolled-back synthetic method of the [event-count study](#
 - **Shared across identities:** an entry compiled by one identity ran for the other without compiling. For each running identity, reads did not depend on the compiling identity. The administrator ran first at each step, so a statistics update triggered by the reader is untested.
 
 No SQL change for these seven cases. Synchronous automatic statistics update bound reuse to one threshold of growth, so the [next office run](#next-office-run) records those settings. A new or purged catalog can start from other statistics. The rolled-back rows remain in the local message-table statistics until a compile that uses them updates them. NOT RUN: the office catalog, SQL Server 2016–2019, asynchronous or disabled automatic statistics update, recompile causes, and writes during a recompile. Also not run: other ordinary sorts, ascending orders and continuation pages. Evidence: `.local/reports/backend/20261210-plan-reuse/`.
+
+### Resync reads: 8–9 December 2026
+
+Frames are served by the page's read position ([client](ARCHITECTURE.md#client); `a64b694`). A build of the working tree in Chrome against the local SSISDB with live updates on: the stream opened inside the first list read, and the page made one list and one summary read and showed Live. Before the change, the same ordering made two of each in a controlled HTTP/SSE run (6 December). The avoided cycle is estimated at one list and one summary read, 0.6–0.7 s on the local catalog. The response header adds one in-process lock per request and no SQL. A visibility flip reopened the stream with `resync` and made no read. Authored +5,441 B.
+
+On 8 December, at `a64b694`, a user-approved local `Probe.dtsx` run (execution 21175) raced the stream. The default Overview read at position 1 while hidden, and the run's creation reached position 3. On a dispatched return, the `resync` at 3 brought one read that showed the run. The regular 30 s read followed while the row was active; the run's end brought one more read and Succeeded, then the calibration held further reads. In the office on 9 December, the first Overview load read the list and the summary once each (the user's check). Receipt: `.local/tmp/resync-20261208-01/browser-receipt.md`; reviews: `.local/reports/reviews/20261208-resync-sol/`.
 
 ### Local browser follow-ups, 6 December 2026
 

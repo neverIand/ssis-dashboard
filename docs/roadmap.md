@@ -43,9 +43,8 @@ Alpha does not change the homepage, retire legacy pages, lift the hosting hold o
 
 ## Next
 
-1. **SQL performance pass:** finish the remaining steps in [progress](PROGRESS.md#next-actions). The measurement target stays a 50-row execution page p95 below 1 s on the test network; list pages are capped at 200 rows, and calculated sorts are measured separately.
-2. **Phase 5 close-out:** remove the task numbering from progress.
-3. **Alpha:** bump the version to 0.7.0 alpha, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
+1. **Before alpha:** review the tests for redundant cases (with R-20), remove tracked files that are no longer needed, then compact the docs, dropping items that are fully tested and closed.
+2. **Alpha:** bump the version to 0.7.0 alpha, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
 
 ## Later
 
