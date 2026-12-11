@@ -225,7 +225,7 @@ function mounted(t, { metadata = eventMetadata(), hash = '', legacy = '/ops/exec
   return { ...dom, calls, dispose };
 }
 
-test('D7: a failed section read with nothing shown states the error and request ID in the table and wraps the status', async t => {
+test('a failed section read with nothing shown states the error and request ID in the table', async t => {
   const dom = mounted(t, { hash: '#events', events: () => { throw new ApiError('http', { status: 500, requestId: '0123456789abcdef0123456789abcdef' }); } });
   await flush(); await flush();
   assert.match(dom.eventBody.textContent, /Request ID: 0123456789abcdef0123456789abcdef/);
@@ -262,7 +262,7 @@ const readyState = changes => ({ open: true, query: { limit: 50 }, phase: 'ready
   page: emptyPage(), pageNumber: 1, hasPrevious: true, hasNext: true, error: null, stale: false, notice: '', ...changes });
 
 for (const resource of ['executables', 'children', 'events', 'parameters', 'overrides', 'history']) {
-  test(`B2/B3 ${resource}: sticky fit, explicit paging and Rows reveal only an obscured header after loading`, async t => {
+  test(`${resource}: sticky fit, explicit paging and Rows reveal only an obscured header after loading`, async t => {
     const dom = detailDOM(), table = dom.get(`${resource}-table`), scroll = dom.get(`${resource}-scroll`);
     const toolbar = dom.get(`${resource}-toolbar`), measured = geometry(dom.window, table, scroll, toolbar);
     const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order'].map(key => [key, () => {}]));
@@ -331,7 +331,7 @@ for (const resource of ['executables', 'children', 'events', 'parameters', 'over
   });
 }
 
-test('B3 rejected busy paging keeps the current scroll position and focus', async t => {
+test('rejected busy paging keeps the current scroll position and focus', async t => {
   const dom = detailDOM(), table = dom.get('history-table'), scroll = dom.get('history-scroll');
   const measured = geometry(dom.window, table, scroll, dom.get('history-toolbar'));
   const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order'].map(key => [key, () => {}]));

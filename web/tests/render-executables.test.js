@@ -110,7 +110,7 @@ function detail(t, response, executables = () => executablePage()) {
   return dom;
 }
 
-test('D4: executable rows name their parent container, and the package only for child packages', async t => {
+test('executable rows name their parent container, and the package only for child packages', async t => {
   const dom = detail(t, detailResponse('17'), () => executablePage([
     executable('3', { execution_path: '\\Main', name: 'Main' }),
     executable('2', { execution_path: '\\Main\\Load City Dimension\\Get Lineage Key', name: 'Get Lineage Key' }),
@@ -121,7 +121,7 @@ test('D4: executable rows name their parent container, and the package only for 
   assert.ok(dom.body.children.every(row => !/Executable ID: /.test(row.children[1].children[2].textContent)));
 });
 
-test('R1-1: a NULL execution path renders a row without a parent line instead of clearing the page', async t => {
+test('a NULL execution path renders a row without a parent line instead of clearing the page', async t => {
   const dom = detail(t, detailResponse('17'), () => executablePage([executable('1', { execution_path: null })]));
   await flush(); await flush();
   assert.equal(dom.body.children.length, 1);
@@ -135,7 +135,7 @@ function mountWithSettings(dom, settings, get) {
 const reply = resource => resource.endsWith('/executables') ? executablePage()
   : resource.endsWith('/children') ? childPage() : detailResponse('17');
 
-test('H-12: a first page without observations has a compact message without "on this page"', async t => {
+test('a first page without observations has a compact message without "on this page"', async t => {
   const dom = detailDOM(), view = mountWithSettings(dom, metadata(), async resource =>
     resource.endsWith('/executables') ? executablePage([], { availability: 'available' }) : reply(resource));
   t.after(view.dispose); await flush();

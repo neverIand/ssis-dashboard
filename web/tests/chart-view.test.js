@@ -6,7 +6,7 @@ import { Node } from './overview-dom.js';
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('K1: chart roots are not Tab stops; their selected point is', () => {
+test('chart roots are not Tab stops', () => {
   for (const [file, attribute] of [['index', 'data-timeline-chart'], ['history-panel', 'data-history-chart-plot']]) {
     assert.match(source(`../../dashboard/templates/app/${file}.html`), new RegExp(`<svg [^>]*${attribute}[^>]* tabindex="-1"`), file);
   }

@@ -338,7 +338,7 @@ const fire = (svg, type, target, key) => {
   svg.dispatchEvent(event);
 };
 
-test('O6: Enter, double click or the button filter the list to a bucket, clamped to the applied window', async t => {
+test('Enter, double click or the button filter the list to a bucket, clamped to the applied window', async t => {
   // The day bucket starts before and ends after the applied window, so both edges must be clamped.
   const dom = drillScreen(t, { timeline: () => timelinePage([timelineBucket('2026-10-16T23:00:00.0000000Z', '2026-10-17T23:00:00.0000000Z')]) });
   await dom.view.apply(drillSelection());
@@ -356,7 +356,7 @@ test('O6: Enter, double click or the button filter the list to a bucket, clamped
   assert.equal(dom.calls.length, reads, 'the drill itself reads nothing; the selection change does');
 });
 
-test('O6: an inner bucket keeps its own server bounds', async t => {
+test('an inner bucket keeps its own server bounds', async t => {
   const from = '2026-10-15T23:00:00.0000000Z', to = '2026-10-18T23:00:00.0000000Z';
   const day = (start, end) => timelineBucket(start, end, { created_count: 1, started_count: 1, succeeded_count: 1, failed_count: 0 });
   const buckets = [day(from, '2026-10-16T23:00:00.0000000Z'), day('2026-10-16T23:00:00.0000000Z', '2026-10-17T23:00:00.0000000Z'),
@@ -371,7 +371,7 @@ test('O6: an inner bucket keeps its own server bounds', async t => {
   assert.deepEqual(dom.selected.at(-1), { created: null, from: buckets[1].start, to: buckets[1].end });
 });
 
-test('R1-3/5: Enter drill moves keyboard focus to the list; a cleared chart hides Show this bucket', async t => {
+test('Enter drill moves keyboard focus to the list; a cleared chart hides Show this bucket', async t => {
   let broken = false;
   const dom = drillScreen(t, { timeline: () => { if (broken) throw new ApiError('http', { status: 400 }); return timelinePage(); } });
   await dom.view.apply(drillSelection());
@@ -477,7 +477,7 @@ test('timeline single-count and maximum-safe outlier scales have finite geometry
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('H-07: the timeline opens between the Executions toolbar and its table', () => {
+test('the timeline opens between the Executions toolbar and its table', () => {
   const html = source('../../dashboard/templates/app/index.html');
   const section = html.indexOf('<section class="executions panel"'), toggle = html.indexOf('data-timeline-toggle');
   const panel = html.indexOf('data-timeline-panel'), table = html.indexOf('data-execution-scroll');

@@ -696,7 +696,7 @@ const estimatePage = rows => ({ ...envelope(rows), meta: { ...envelope().meta, f
   has_more: false, next_cursor: null } });
 const estimateSelection = validateSelection(defaultSelection(estimateSettings), estimateSettings);
 
-test('C4: list rows accept a null or valid active estimate and reject missing, ended or malformed ones', () => {
+test('list rows accept a null or valid active estimate and reject missing, ended or malformed ones', () => {
   const ok = estimatePage([item('3'), item('2', { estimate: null }),
     item('1', { status: { code: 7, name: 'succeeded' }, ended_at: wireTime, duration_seconds: 0, estimate: null })]);
   assert.equal(readExecutionPage(ok, estimateSelection, estimateSettings, estimateDisplay), ok);

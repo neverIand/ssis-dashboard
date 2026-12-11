@@ -43,7 +43,7 @@ Alpha does not change the homepage, retire legacy pages, lift the hosting hold o
 
 ## Next
 
-1. **Before alpha:** review the tests for redundant cases (with R-20), remove tracked files that are no longer needed, then compact the docs, dropping items that are fully tested and closed.
+1. **Before alpha:** remove tracked files that are no longer needed, then compact the docs, dropping items that are fully tested and closed.
 2. **Alpha:** bump the version to 0.7.0 alpha, update all documentation and replace `README.md` with the native-first readme. From alpha the legacy pages receive no further updates; when to remove them (possibly 1.0) is still open.
 
 ## Later

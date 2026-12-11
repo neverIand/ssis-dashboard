@@ -260,7 +260,7 @@ function rowsScreen(t, search, rows = () => [historyRow('5')], storage = null) {
   return { ...dom, inputs, form, calls, get, history: () => calls.filter(call => call.includes('/history')) };
 }
 
-test('H3: ended rows show the deviation from the estimate; running rows keep the expected end', async t => {
+test('ended rows show the deviation from the estimate; running rows keep the expected end', async t => {
   const dom = rowsScreen(t, scoped, () => [
     historyRow('7', { duration_seconds: 30, estimate: estimate({ duration_seconds: 10 }) }),
     historyRow('6', { duration_seconds: 8, estimate: estimate({ duration_seconds: 10 }) }),
@@ -290,7 +290,7 @@ function historyScreen(t,rows,{get}={}){
 async function openHistory(dom,chart=false){await flush();clickNode(dom.get('history-toggle'));await flush();if(chart)clickNode(dom.get('history-chart-toggle'));}
 const preset=(dom,key)=>dom.get('history-presets').children.find(node=>node.dataset.historyPreset===key);
 
-test('D3 explicitly requests every known status and visibly marks a failed current execution',async t=>{
+test('History explicitly requests every known status and visibly marks a failed current execution',async t=>{
   const rows=[historyRow('17',{status:{code:4,name:'failed'}}),historyRow('16'),historyRow('15',{status:{code:4,name:'failed'}})];
   const dom=historyScreen(t,rows);await openHistory(dom);
   assert.equal(dom.calls.at(-1).params.status,all);assert.equal(dom.historyBody.children.length,3);

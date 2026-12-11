@@ -331,7 +331,7 @@ function mount(dom, settings, get) {
 const reply = resource => resource.endsWith('/executables') ? executablePage()
   : resource.endsWith('/children') ? childPage() : detailResponse('17');
 
-test('H-02: after a failed base refresh a newly opened section offers Retry, which reloads the base first', async t => {
+test('after a failed base refresh a newly opened section offers Retry, which reloads the base first', async t => {
   const dom = detailDOM(), calls = []; let fail = false;
   dom.window.location.hash = '#executables';
   const view = mount(dom, metadata(), async resource => {

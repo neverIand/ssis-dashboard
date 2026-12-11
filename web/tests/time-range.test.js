@@ -26,7 +26,7 @@ test('calendar dates use London summer/winter time, including 23/25-hour days', 
   assert.equal(calendarBound('', '', 'Europe/London'), null);
 });
 
-test('whole dates start at the first real instant of the day, as the API day buckets do (R-05)', () => {
+test('whole dates start at the first real instant of the day, as the API day buckets do', () => {
   const zone = 'America/Santiago';   // 6 September 2026: 00:00 is skipped, the day starts at 01:00 (04:00 UTC)
   assert.deepEqual(['2026-09-05', '2026-09-06', '2026-09-07'].map(date => dayStart(date, zone)),
     ['2026-09-05T04:00:00Z', '2026-09-06T04:00:00Z', '2026-09-07T03:00:00Z']);

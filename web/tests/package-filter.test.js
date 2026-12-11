@@ -20,7 +20,7 @@ function setup(t, query = '') {
   return { ...dom, applied, select: filters.select };
 }
 
-test('C2: package names use 260 UTF-16 units and round-trip through the URL after folder and project', () => {
+test('package names use 260 UTF-16 units and round-trip through the URL after folder and project', () => {
   assert.equal(packageNameUnits, 260);
   assert.equal(catalogName('p'.repeat(260), packageNameUnits).length, 260);
   for (const name of ['', 'p'.repeat(261), '😀'.repeat(131), '\ud800', 'x\0y']) {
@@ -39,7 +39,7 @@ test('C2: package names use 260 UTF-16 units and round-trip through the URL afte
     '?package_pattern=*']) assert.throws(() => parseSelection(bad, settings), SelectionError, bad);
 });
 
-test('C2: the Package panel applies an exact name and keeps it across scope changes', t => {
+test('the Package panel applies an exact name and keeps it across scope changes', t => {
   const dom = setup(t, '?folder=F');
   const trigger = dom.get('[data-open-filter="package"]'), input = dom.get('#package-name');
   assert.equal(dom.get('[data-filter-label="package"]').textContent, 'All packages');
@@ -70,7 +70,7 @@ test('C2: the Package panel applies an exact name and keeps it across scope chan
   assert.equal(dom.applied.at(-1).package, 'Other.dtsx');
 });
 
-test('G4: clear restores input focus; empty package Apply and Enter both remove the package filter', t => {
+test('clear restores input focus; empty package Apply and Enter both remove the package filter', t => {
   for (const method of ['Apply', 'Enter']) {
     const dom = setup(t, '?folder=F&package=Keep.dtsx');
     const input = dom.get('#package-name'), clear = dom.get('[data-clear-picker="package"]');
@@ -98,7 +98,7 @@ test('G4: clear restores input focus; empty package Apply and Enter both remove 
   }
 });
 
-test('C2: invalid package text stays in the panel with a message; Escape and light dismiss apply nothing', t => {
+test('invalid package text stays in the panel with a message; Escape and light dismiss apply nothing', t => {
   const dom = setup(t, '?package=Keep.dtsx');
   const count = dom.applied.length, search = dom.window.location.search;
   dom.open('package'); dom.edit('#package-name', 'p'.repeat(261)); dom.click('[data-apply-package]');
@@ -117,7 +117,7 @@ test('C2: invalid package text stays in the panel with a message; Escape and lig
   assert.equal(dom.applied.length, count);
 });
 
-test('C2: list, summary and timeline requests carry the same package', async t => {
+test('list, summary and timeline requests carry the same package', async t => {
   const calls = [], from = '2026-10-17T00:00:00.0000000Z', to = '2026-10-18T00:00:00.0000000Z';
   const states = [];
   const owner = createOverview({ metadata: settings, autoRefresh: false, publish: s => states.push(s), api: { async get(resource, { params }) {
@@ -137,7 +137,7 @@ test('C2: list, summary and timeline requests carry the same package', async t =
   assert.notEqual(timelineScope(value, page), timelineScope({ ...value, package: null }, page));
 });
 
-test('C2 r1: Enter that confirms an input-method candidate does not apply the package', t => {
+test('Enter that confirms an input-method candidate does not apply the package', t => {
   const dom = setup(t);
   const count = dom.applied.length, input = dom.get('#package-name');
   dom.open('package'); dom.edit('#package-name', '東京');
@@ -170,7 +170,7 @@ test('An exact package name gets .dtsx unless it already ends with it in any cas
   }
 });
 
-test('C2 r1: an unedited Apply keeps CR/LF in the applied package name; an edit replaces it', t => {
+test('an unedited Apply keeps CR/LF in the applied package name; an edit replaces it', t => {
   for (const name of ['A\r\nB.dtsx', 'C\rD.dtsx']) {
     const dom = setup(t, '?' + new URLSearchParams({ package: name }));
     assert.equal(dom.applied.at(-1).package, name);
@@ -184,7 +184,7 @@ test('C2 r1: an unedited Apply keeps CR/LF in the applied package name; an edit 
   }
 });
 
-test('G4: a CR/LF-only name displays as empty and applying the empty field removes it', t => {
+test('a CR/LF-only name displays as empty and applying the empty field removes it', t => {
   const dom = setup(t, '?package=%0D%0A');
   assert.equal(dom.applied.at(-1).package, '\r\n');
   dom.open('package');

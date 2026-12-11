@@ -284,7 +284,7 @@ function mountedFailure(t, { metadata = eventMetadata(), hash = '', legacy = '/o
   return { ...dom, calls, dispose };
 }
 
-test('D1: error rows show the whole returned message in a keyboard-scrollable region; others keep the preview', async t => {
+test('error rows show the whole returned message in a keyboard-scrollable region; others keep the preview', async t => {
   const dom = mountedFailure(t, { hash: '#events', events: params => eventPage([errorRow('1'),
     eventRow('2', { message: 'w'.repeat(300) })], params) });
   await flush(); await flush();
@@ -369,7 +369,7 @@ test('a clipboard completion after the copied row disconnects changes no feedbac
   assert.equal(late.get('events-copy-status').textContent, '');
 });
 
-test('R2 advisory: disposal clears a running feedback timer, and a clipboard result after disposal does nothing', async t => {
+test('disposal clears a running feedback timer, and a clipboard result after disposal does nothing', async t => {
   const active = new Set(); let next = 0;
   const environment = target => Object.assign(target.window, {
     setTimeout: () => { active.add(++next); return next; }, clearTimeout: id => { active.delete(id); },
@@ -398,7 +398,7 @@ function mount(dom, settings, get) {
 const reply = resource => resource.endsWith('/executables') ? executablePage()
   : resource.endsWith('/children') ? childPage() : detailResponse('17');
 
-test('H-01: remounting on the same DOM keeps one Events category option per kind', async () => {
+test('remounting on the same DOM keeps one Events category option per kind', async () => {
   const dom = detailDOM(), settings = fixtureMetadata();
   settings.capabilities.events = true; settings.event_kinds = ['all', 'errors', 'warnings'];
   for (let mounts = 0; mounts < 2; mounts++) { mount(dom, settings, async resource => reply(resource)).dispose(); }

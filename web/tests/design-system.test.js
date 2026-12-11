@@ -32,7 +32,7 @@ function themeDOM(localStorage) {
 }
 const choose = (dom, value) => { dom.select.value = value; dom.select.dispatchEvent(new Event('change')); };
 
-test('F2-2: the theme choice applies, remembers and clears Light/Dark, and System removes both', () => {
+test('the theme choice applies, remembers and clears Light/Dark, and System removes both', () => {
   const store = storage({ initial: { 'sd-theme': 'dark' } }), dom = themeDOM(store);
   const dispose = mountThemeChoice(dom.root);
   assert.equal(dom.html.getAttribute('data-theme'), 'dark'); assert.equal(dom.select.value, 'dark');
@@ -51,7 +51,7 @@ test('F2-2: the theme choice applies, remembers and clears Light/Dark, and Syste
   assert.equal(dom.html.getAttribute('data-theme'), null, 'Disposed listeners no longer apply choices');
 });
 
-test('F2-2: blocked storage still applies the choice for the page and never throws', () => {
+test('blocked storage still applies the choice for the page and never throws', () => {
   const dom = themeDOM(storage({ fail: true }));
   mountThemeChoice(dom.root);
   assert.equal(dom.select.value, 'system');
@@ -60,7 +60,7 @@ test('F2-2: blocked storage still applies the choice for the page and never thro
 });
 
 for (const [label, path] of [['source', '../src/theme-init.js'], ['packaged', '../../dashboard/static/app/theme-init.js']]) {
-  test(`F2-2: ${label} theme-init.js applies saved Light/Dark, tolerates blocked storage and flags older browsers`, t => {
+  test(`${label} theme-init.js applies saved Light/Dark, tolerates blocked storage and flags older browsers`, t => {
     const file = new URL(path, import.meta.url);
     if (label === 'packaged' && !existsSync(file)) {
       t.skip('Packaged theme-init.js is missing. Run npm --prefix web run build.');
@@ -93,7 +93,7 @@ test('the Baseline 2025 browser notice becomes visible when theme-init.js flags 
   await expectStyle(assert, sheet, ':root[data-browser-unsupported] [data-browser-notice]', 'display', 'block !important');
 });
 
-test('F2-1: each colour token is one light-dark() pair, a manual choice only fixes color-scheme, and no literal colour sits outside the tokens', async () => {
+test('each colour token is one light-dark() pair, a manual choice only fixes color-scheme, and no literal colour sits outside the tokens', async () => {
   const tokens = css.match(/:root \{([^}]*)\}/);
   assert.ok(tokens);
   const declarations = block => block.split(';').map(line => line.trim()).filter(Boolean);
@@ -113,7 +113,7 @@ test('F2-1: each colour token is one light-dark() pair, a manual choice only fix
   assert.doesNotMatch(css, /#fff(fff)?\b|#000(000)?\b|\bwhite\b(?!-space)|\bblack\b/i);
 });
 
-test('F2-3/F2-4/F2-5: wide content cap, auto-fit summary strip, shared status tokens and lighter dense values', async () => {
+test('wide content cap, auto-fit summary strip, shared status tokens and lighter dense values', async () => {
   const sheet = await loadStylesheet();
   for (const selector of ['.header-content', 'main']) await expectStyle(assert, sheet, selector, 'max-width', '120rem');
   await expectStyle(assert, sheet, '.detail-fields', 'display', 'grid', { width: 1400 });
@@ -145,13 +145,13 @@ test('F2-3/F2-4/F2-5: wide content cap, auto-fit summary strip, shared status to
   }
 });
 
-test('F2-6: status choices list Running, Succeeded and Failed first, others in code order', () => {
+test('status choices list Running, Succeeded and Failed first, others in code order', () => {
   const statuses = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(code => ({ code, name: `s${code}` }));
   assert.deepEqual(statusChoiceOrder(statuses).map(item => item.code), [2, 7, 4, 1, 3, 5, 6, 8, 9]);
   assert.deepEqual(statuses.map(item => item.code), [1, 2, 3, 4, 5, 6, 7, 8, 9], 'The metadata list is not mutated');
 });
 
-test('F2-6: ArrowDown/ArrowUp move from the folder search through its choices and back', async t => {
+test('ArrowDown/ArrowUp move from the folder search through its choices and back', async t => {
   const settings = metadata(), dom = filtersDOM(settings, '');
   const filters = mountFilters(dom.root, { metadata: settings, appBase: '/app/', effectiveWindow: () => null, onApplied: () => {},
     api: { get: async (kind, { params }) => ({ ...envelope(['A', 'B'].map((name, i) => ({ folder_id: String(i + 1), name, description: null }))),
@@ -176,7 +176,7 @@ const templates = new URL('../../dashboard/templates/app/', import.meta.url);
 const readTemplate = name => readFileSync(new URL(name, templates), 'utf8');
 const overview = readTemplate('index.html'), historyPanel = readTemplate('history-panel.html');
 
-test('G2: the selection rule applies to buttons and leaves text inputs, links, cells and status text selectable', async () => {
+test('the selection rule applies to buttons and leaves text inputs, links, cells and status text selectable', async () => {
   const sheet = await loadStylesheet();
   // The unprefixed property and Chromium's -webkit- alias, with or without !important.
   const none = value => /^none( |$)/.test(value);
@@ -184,7 +184,7 @@ test('G2: the selection rule applies to buttons and leaves text inputs, links, c
     .map(rule => rule.selector))], ['button']);
 });
 
-test('G3: auto popovers have headings without close buttons and keep their named actions', () => {
+test('auto popovers have headings without close buttons and keep their named actions', () => {
   for (const file of readdirSync(templates).filter(name => name.endsWith('.html'))) {
     const html = readTemplate(file);
     const autoPopovers = html.match(/\bpopover="auto"/g) ?? [];
@@ -199,7 +199,7 @@ test('G3: auto popovers have headings without close buttons and keep their named
   assert.match(historyPanel, /<button type="submit" data-history-apply>Done<\/button>/);
 });
 
-test('B1/B2/B6 CSS keeps detail times intact, gates sticky headers by fit, and shares the Reset row with the tip', async () => {
+test('CSS keeps detail times intact, gates sticky headers by fit, and shares the Reset row with the tip', async () => {
   const sheet = await loadStylesheet(), wide = { width: 1400 }, mid = { width: 900 }, phone = { width: 600 };
   // Above 1067 px, spare width goes to the name and estimate columns; observation tables keep their own widths.
   await expectStyle(assert, sheet, '[data-execution-table] th:not(:nth-child(2), :nth-child(3), .count-cell)', 'width', '1%', wide);
@@ -272,7 +272,7 @@ test('Overview sorts in run column order and History has a separate trailing Sta
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('H-03, H-09–H-11, H-14: compact toolbar controls, inline Retry, aligned titles and grouped pagers', async () => {
+test('compact toolbar controls, inline Retry, aligned titles and grouped pagers', async () => {
   const sheet = await loadStylesheet();
   await expectStyle(assert, sheet, '.toolbar-meta > .inline-status', 'flex', '0 1 auto');
   for (const control of ['.table-toolbar > button', '.toolbar-filters button:not(.info-trigger)', '.table-toolbar select',

@@ -158,7 +158,7 @@ const running = (value = estimate()) => {
   return response;
 };
 
-test('C3: detail accepts a null or valid active estimate and projects typical duration, end and sample count', () => {
+test('detail accepts a null or valid active estimate and projects typical duration, end and sample count', () => {
   assert.equal(readExecutionDetail(detailResponse(id), id, londonDisplay).data.estimate, null);
   const response = running();
   assert.equal(readExecutionDetail(response, id, londonDisplay), response);
@@ -173,7 +173,7 @@ test('C3: detail accepts a null or valid active estimate and projects typical du
     id, londonDisplay).data.estimate.sample_count, 1);
 });
 
-test('C3: detail rejects a missing, ended, unstarted or malformed estimate', () => {
+test('detail rejects a missing, ended, unstarted or malformed estimate', () => {
   const missing = running(); delete missing.data.estimate;
   const ended = detailResponse(id); ended.data.estimate = estimate();
   const unstarted = running(); Object.assign(unstarted.data, { started_at: null, elapsed_seconds: null });

@@ -439,7 +439,7 @@ test('reloading an ended detail refetches the base and fragment tab once and lea
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('D6/G5/G6: summary fields follow the run timeline; header groups connection context and ends with Theme', () => {
+test('summary fields follow the run timeline; header groups connection context and ends with Theme', () => {
   const detail = source('../../dashboard/templates/app/execution.html');
   const order = ['"created"', '"started"', '"ended"', '"duration"', '>Running for<', '"logging"', '"environment"', '"lsn"']
     .map(marker => detail.indexOf(marker));
@@ -464,7 +464,7 @@ function detail(t, response, executables = () => executablePage()) {
   return dom;
 }
 
-test('G2: the tab title names package, run and status; a favicon is linked and emitted', async t => {
+test('the tab title names package, run and status, and a favicon is linked', async t => {
   const dom = detail(t, detailResponse('17'));
   await flush(); await flush();
   assert.equal(dom.document.title, 'Main.dtsx #17 · Succeeded · SSIS Dashboard');
@@ -473,7 +473,7 @@ test('G2: the tab title names package, run and status; a favicon is linked and e
   assert.match(source('../src/favicon.svg'), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
 });
 
-test('G3: an ended execution hides Pause and says when it was read; a running one keeps it', async t => {
+test('an ended execution hides Pause and shows Ended; a running one keeps Pause', async t => {
   const ended = detail(t, detailResponse('17'));
   await flush(); await flush();
   assert.equal(ended.get('detail-poll-toggle').hidden, true);
@@ -483,7 +483,7 @@ test('G3: an ended execution hides Pause and says when it was read; a running on
   assert.equal(running.get('detail-poll-toggle').hidden, false);
 });
 
-test('R1-2: denial and disposal reset the tab title to the bare execution ID', async t => {
+test('denial and disposal reset the tab title to the bare execution ID', async t => {
   let denied = false;
   const dom = detailDOM();
   const view = mountDetail(dom.root, { metadata: metadata(), executionId: '17', appBase: '/app/', api: {
@@ -514,7 +514,7 @@ const running = (value = estimate()) => {
   return response;
 };
 
-test('C3: the summary shows Typical run only while active with an estimate, and hides it after the run ends', async t => {
+test('the summary shows Typical run only while active with an estimate, and hides it after the run ends', async t => {
   const dom = detailDOM(), responses = [running(), running(null), detailResponse(id)];
   let current = responses[0];
   t.mock.method(globalThis, 'fetch', async url => jsonResponse(url.pathname.endsWith('/meta') ? envelope()
@@ -564,7 +564,7 @@ function geometry(window, table, scroll, toolbar) {
   return { header, calls };
 }
 
-test('B3 detail paging reveals after the containing view preserves its window position, with no focus change', async t => {
+test('detail paging reveals after the containing view preserves its window position, with no focus change', async t => {
   const dom = detailDOM(), table = dom.get('executables-table');
   const measured = geometry(dom.window, table, dom.get('executables-scroll'), dom.get('executables-toolbar'));
   const view = mountDetail(dom.root, { metadata: timelineMetadata(), executionId: '17', appBase: '/ops/app/',

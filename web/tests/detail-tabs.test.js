@@ -370,7 +370,7 @@ function mount(dom, settings, get) {
 const sectionReply = resource => resource.endsWith('/executables') ? executablePage()
   : resource.endsWith('/children') ? childPage() : detailResponse('17');
 
-test('H-05: one visible line names disabled sections; enabled capabilities show none', async t => {
+test('one visible line names disabled sections; enabled capabilities show none', async t => {
   const off = detailDOM(), view = mount(off, metadata(), async resource => sectionReply(resource));
   t.after(view.dispose); await flush();
   assert.equal(off.get('tab-notes').hidden, false);
@@ -383,7 +383,7 @@ test('H-05: one visible line names disabled sections; enabled capabilities show 
   assert.equal(on.get('tab-notes').textContent, '');
 });
 
-test('H-06: selecting a tab outside a narrow strip scrolls only the strip', async t => {
+test('selecting a tab outside a narrow strip scrolls only the strip', async t => {
   const dom = detailDOM(), list = dom.get('history-toggle').parentElement;
   list.getBoundingClientRect = () => ({ left: 0, right: 345 });
   dom.get('history-toggle').getBoundingClientRect = () => ({ left: 500, right: 580 });

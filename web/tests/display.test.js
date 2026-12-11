@@ -156,7 +156,7 @@ test('an ended execution says Ended whatever its pause, visibility and retry sta
   }
 });
 
-test('G4: whole-second table times drop ".000"; any nonzero fraction keeps it', () => {
+test('whole-second table times drop ".000"; any nonzero fraction keeps it', () => {
   const display = createDisplay({ timeZone: 'Europe/London' });
   const start = '2026-10-18T23:00:00.0000000Z';
   assert.equal(display.tableTimestamp('2026-10-18T23:05:00.0000000Z', start), '00:05:00');

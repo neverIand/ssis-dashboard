@@ -86,7 +86,7 @@ function rolling(t, options = {}) {
   return { owner, calls, advance(ms) { elapsed += ms; }, get state() { return state; } };
 }
 
-test('Today starts at the first real instant when local midnight is skipped (R-05)', async t => {
+test('Today starts at the first real instant when local midnight is skipped', async t => {
   // America/Santiago, 6 September 2026: clocks jump from 00:00 to 01:00, so the day starts at 04:00 UTC.
   const santiago = { ...metadata, display_timezone: 'America/Santiago' };
   const run = rolling(t, { metadata: santiago, serverTime: '2026-09-06T15:00:00.1234567Z' });

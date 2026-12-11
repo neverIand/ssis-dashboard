@@ -244,7 +244,7 @@ test('a newly recorded execution start updates cached table labels without repla
 });
 
 
-test('H-04 (R1-F001): observation Started/Ended cells never wrap and get room for a full cross-day timestamp', async () => {
+test('observation Started/Ended cells never wrap and get room for a full cross-day timestamp', async () => {
   const sheet = await loadStylesheet();
   for (const width of [600, 1400]) {
     for (const table of ['executables', 'children']) {

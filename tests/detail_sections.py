@@ -1,0 +1,275 @@
+"""Contracts shared by the execution-detail collections (children, events and executables).
+
+Each collection's test case sets the attributes below, builds its rows and answers its fence and page SQL; the tests
+here then check the paging, cursor, visibility, input and SQL-ownership rules that the three routes have in common.
+"""
+
+import base64
+from copy import deepcopy
+from functools import cmp_to_key
+import json
+from unittest.mock import Mock, patch
+from urllib.parse import quote
+
+import pyodbc
+from werkzeug.exceptions import NotFound
+
+from dashboard.db import execute_query as real_execute_query
+from dashboard import create_app, cursors
+from dashboard.timestamps import Timestamp, TICKS_PER_SECOND, parse_timestamp
+from tests import test_api_contract as contract_tests
+from tests.test_db import ConnectionFixture
+from tests.test_executions import execution
+
+
+NOW = parse_timestamp('2026-10-16T12:00:00.1234567Z')
+
+
+def ordered(rows, time_field, id_field, by_time, descending):
+    """The rows in the API's order: optionally by time (NULLs last in either direction), then by ID."""
+    def compare(a,b):
+        for x,y in zip(([a[time_field]] if by_time else [])+[a[id_field]],
+                       ([b[time_field]] if by_time else [])+[b[id_field]]):
+            if x is None or y is None:
+                result = (x is None)-(y is None)
+            else:
+                result = ((x>y)-(x<y))*(-1 if descending else 1)
+            if result:
+                return result
+        return 0
+    return sorted(rows,key=cmp_to_key(compare)), compare
+
+
+class DetailSectionTests:
+    """Mixed into a `unittest.TestCase` that defines:
+
+    route, schema: the URL segment (also the `dashboard` module and SQL prefix) and the response schema name;
+    id_field, time_field: the row ID and the time sort key;
+    flag: the fence's unidentified-rows marker, or None;
+    default_parameters: the page SQL's parameters for the default request;
+    cursor_changes: request changes besides limit, sort and direction that a cursor must be bound to;
+    other_resources: other collections' cursor resources this route must refuse;
+    invalid_extra: one more query value this route must reject;
+    malformed: row changes that must fail the response;
+    row(identifier, **changes): a static row builder; initial_rows(), query_fixture(resource, parameters).
+    """
+
+    config = {}
+    flag = None
+    cursor_changes = ()
+
+    @classmethod
+    def setUpClass(cls):
+        contract_tests.APIContractTests.setUpClass()
+        cls.contract = contract_tests.APIContractTests()
+
+    def setUp(self):
+        self.connect = self.enterContext(patch('pyodbc.connect',side_effect=AssertionError('Unexpected SQL')))
+        self.clock = self.enterContext(patch(f'dashboard.{self.route}.utc_now',return_value=NOW))
+        self.visible = self.enterContext(patch(f'dashboard.{self.route}.visible_execution',return_value={
+            'logging_level':{'code':1,'name':'basic'}}))
+        self.query = self.enterContext(patch('dashboard.db.execute_query',side_effect=self.query_fixture))
+        self.app = create_app({'TESTING':True,'LOG_LEVEL':'ERROR','EXECUTION_COUNT':1,**self.config,
+                               'CONNECTION_STRING':{'main':'private-connection-canary'}})
+        self.client = self.app.test_client()
+        self.unidentified = False
+        self.rows = self.initial_rows()
+        self.rows.append(self.row(3000,execution_id=43))
+
+    def ordered(self, rows, by_time, descending):
+        return ordered(rows,self.time_field,self.id_field,by_time,descending)
+
+    def marked(self, record, value=False):
+        """The record with the fence's unidentified-rows marker, where the route has one."""
+        return {**record,self.flag:value} if self.flag else record
+
+    def get(self,values=None,identifier='42',**kwargs):
+        return self.client.get('/api/v1/executions/'+quote(identifier,safe='')+'/'+self.route,
+                               query_string=values or {},**kwargs)
+
+    def page(self,values=None,identifier='42'):
+        response = self.get(values,identifier)
+        self.assertEqual(response.status_code,200,response.json)
+        self.contract.validator(self.schema).validate(response.json)
+        self.assertEqual(response.headers['Cache-Control'],'no-store')
+        self.assertEqual(response.headers['X-Request-ID'],response.json['meta']['request_id'])
+        self.assertIsNone(response.json['meta']['from'])
+        self.assertIsNone(response.json['meta']['to'])
+        return response.json
+
+    def payload(self,page):
+        return json.loads(base64.urlsafe_b64decode(page['meta']['next_cursor'].split('.')[0]+'=='))
+
+    def invalid_cursor(self,values,identifier='42'):
+        before = self.query.call_count,self.visible.call_count
+        response = self.get(values,identifier)
+        self.assertEqual(response.status_code,400,response.json)
+        self.assertIn(response.json['code'],('invalid_cursor','cursor_expired'))
+        self.assertEqual((self.query.call_count,self.visible.call_count),before)
+
+    def test_default_page_is_bounded_and_independent_of_overview_and_capabilities(self):
+        self.app.config.update(AS_OF_DATE='2000-01-01T00:00:00Z',HOUR_SPAN=1)
+        page = self.page()
+        self.assertEqual((len(page['data']),page['meta']['upper_id'],page['meta']['sort'],page['meta']['direction']),
+                         (50,'251',self.time_field,'asc'))
+        self.assertEqual(page['meta']['availability'],'available')
+        self.assertEqual(page['meta']['as_of'],NOW.isoformat())
+        self.assertEqual(self.query.call_args.args[1],self.default_parameters)
+        self.assertEqual(self.query.call_count,2)
+        self.visible.assert_called_once_with('42',self.app.config,as_of=NOW)
+        self.assertEqual(self.app.config['API_EVENTS_ENABLED'],self.route=='events')
+        self.assertFalse(self.app.config['API_VALUES_ENABLED'])
+        self.connect.assert_not_called()
+
+    def test_global_orders_both_directions_ties_and_200_limit(self):
+        for sort in (self.time_field,self.id_field):
+            for direction in ('asc','desc'):
+                with self.subTest(sort=sort,direction=direction):
+                    values = {'sort':sort,'direction':direction,'limit':'200'}
+                    first = current = self.page(values)
+                    rows = list(current['data'])
+                    while current['meta']['has_more']:
+                        current = self.page({**values,'cursor':current['meta']['next_cursor']})
+                        self.assertEqual(current['meta']['as_of'],first['meta']['as_of'])
+                        rows += current['data']
+                    expected,_ = self.ordered(self.rows[:-1],sort==self.time_field,direction=='desc')
+                    self.assertEqual([r[self.id_field] for r in rows],[str(r[self.id_field]) for r in expected])
+                    self.assertEqual((len(first['data']),len(current['data'])),(200,51))
+                    self.assertEqual(self.query.call_args.args[1][1],201)
+
+    def test_empty_availability_requires_positive_logging_evidence(self):
+        self.rows = []
+        for logging,availability in ((None,'unknown'),({'code':0,'name':'none'},'not-recorded'),
+                                     ({'code':1,'name':'basic'},'unknown'),({'code':32767,'name':'unknown'},'unknown')):
+            self.visible.return_value = {'logging_level':logging}
+            self.query.reset_mock()
+            page = self.page()
+            self.assertEqual((page['data'],page['meta']['upper_id'],page['meta']['has_more']),( [],None,False))
+            self.assertEqual(page['meta']['availability'],availability)
+            self.query.assert_called_once()
+        self.rows = [self.row()]
+        self.visible.return_value = {'logging_level':{'code':0,'name':'none'}}
+        self.assertEqual(self.page()['meta']['availability'],'available')
+
+    def test_visibility_and_revocation_short_circuit_without_leaking_existence(self):
+        self.visible.side_effect = NotFound()
+        first = self.get()
+        self.assertEqual(first.status_code,404)
+        self.query.assert_not_called()
+        self.visible.side_effect = None
+        self.query.side_effect = lambda *a,**kw:{}
+        second = self.get()
+        self.assertEqual(second.status_code,404)
+        self.assertEqual({k:v for k,v in first.json.items() if k!='request_id'},
+                         {k:v for k,v in second.json.items() if k!='request_id'})
+        self.query.side_effect = lambda resource,*a,**kw:(self.marked({'upper_id':1}) if resource.endswith('fence.sql') else [])
+        self.assertEqual(self.get().status_code,404)
+
+    def test_continuation_fixes_fence_and_survives_last_row_retention(self):
+        values = {'sort':self.id_field,'limit':'2'}
+        first = self.page(values)
+        self.rows = [r for r in self.rows if r[self.id_field]!=2]+[self.row(900)]
+        self.query.reset_mock()
+        second = self.page({**values,'cursor':first['meta']['next_cursor']})
+        self.assertEqual([r[self.id_field] for r in second['data']],['3','4'])
+        self.assertEqual(second['meta']['upper_id'],'251')
+        self.query.assert_called_once()
+        self.rows = []
+        empty = self.page({**values,'cursor':second['meta']['next_cursor']})
+        self.assertEqual(empty['data'],[])
+        self.assertFalse(empty['meta']['has_more'])
+        self.assertEqual(empty['meta']['availability'],'unknown')
+
+    def test_cursor_binds_target_order_limit_policy_and_resource_without_sql(self):
+        token = self.page({'limit':'1'})['meta']['next_cursor']
+        for change in ({'limit':'2'},{'sort':self.id_field},{'direction':'desc'},*self.cursor_changes):
+            self.invalid_cursor({'limit':'1','cursor':token,**change})
+        self.invalid_cursor({'limit':'1','cursor':token},identifier='43')
+        self.app.config['API_VALUES_ENABLED'] = True
+        self.invalid_cursor({'limit':'1','cursor':token})
+        self.app.config['API_VALUES_ENABLED'] = False
+        payload = self.payload(self.page({'limit':'1'}))
+        for resource in self.other_resources:
+            self.invalid_cursor({'limit':'1','cursor':cursors.seal({**payload,'resource':resource})})
+
+    def test_cursor_tampering_expiry_and_restart_fail_without_sql(self):
+        token = self.page({'limit':'1'})['meta']['next_cursor']
+        self.invalid_cursor({'limit':'1','cursor':token[:-1]+('A' if token[-1]!='A' else 'B')})
+        with patch('dashboard.cursors._KEY',b'another-server-owned-secret'):
+            self.invalid_cursor({'limit':'1','cursor':token})
+        self.clock.return_value = Timestamp(NOW.utc_ticks+1800*TICKS_PER_SECOND)
+        self.invalid_cursor({'limit':'1','cursor':token})
+
+    def test_authenticated_malformed_keys_and_fences_fail_before_visibility(self):
+        for sort in (self.time_field,self.id_field):
+            page = self.page({'sort':sort,'limit':'1'})
+            payload = self.payload(page)
+            for changes in ({'upper_id':'0'},{'last_id':'9223372036854775807'},{'sort_key':[]},
+                            {'sort_nulls':[0]},{'sort_nulls':[True]},{'sort_key':[True]},
+                            {'sort_key':['nonsense']},{'sort_key':[None],'sort_nulls':[False]}):
+                self.invalid_cursor({'sort':sort,'limit':'1','cursor':cursors.seal({**payload,**changes})})
+
+    def test_invalid_ids_inputs_methods_and_bodies_do_no_catalog_work(self):
+        for identifier in ('0','01','-1','+1','1.0','1e3',' 1','١','9223372036854775808',"1' OR 1=1"):
+            self.assertEqual(self.get(identifier=identifier).status_code,400)
+        for values in ({'limit':'201'},{'limit':'0'},{'limit':'-1'},{'limit':'1.5'},{'sort':'name'},
+                       {'sort':'execution_id'},{'direction':'ASC'},{'from':'bad'},{'status':'2'},self.invalid_extra):
+            self.assertEqual(self.get(values).status_code,400)
+        self.assertEqual(self.get(data='private-canary').status_code,400)
+        path = '/api/v1/executions/42/'+self.route
+        self.assertEqual(self.client.post(path).status_code,405)
+        self.assertEqual(self.client.open(path,method='OPTIONS').status_code,200)
+        self.visible.assert_not_called()
+        self.query.assert_not_called()
+        response = self.client.head(path)
+        self.assertEqual((response.status_code,response.data),(200,b''))
+
+    def test_malformed_rows_markers_and_duplicates_are_safe_errors(self):
+        self.query.side_effect = lambda resource,*a,**kw:(self.marked({'upper_id':1})
+            if resource.endswith('fence.sql') else deepcopy(self.rows))
+        for changes in self.malformed:
+            with self.subTest(changes=list(changes)):
+                self.rows = [self.row(**{**self.marked({}),**changes})]
+                with self.assertLogs(self.app.logger,level='ERROR'):
+                    self.assertEqual(self.get().status_code,500)
+        self.rows = [self.row(**self.marked({})),self.row(**self.marked({}))]
+        with self.assertLogs(self.app.logger,level='ERROR'):
+            self.assertEqual(self.get().status_code,500)
+
+    def test_native_boundary_binds_typed_ids_and_time_and_closes_three_connections(self):
+        execute_query = real_execute_query
+        from dashboard.inspection import visible_execution
+        self.visible.side_effect = visible_execution
+        self.query.side_effect = execute_query
+        records = [execution(42,logging_rows=1),self.marked({'upper_id':1}),self.row(**self.marked({}))]
+        connections,cursors_used = [],[]
+        for record in records:
+            cursor = Mock()
+            cursor.description = [(key,) for key in record]
+            cursor.fetchone.return_value = tuple(record.values())
+            cursor.fetchall.return_value = [tuple(record.values())]
+            connections.append(ConnectionFixture(cursor,[]))
+            cursors_used.append(cursor)
+        self.connect.side_effect = connections
+        self.page()
+        for connection,cursor in zip(connections,cursors_used):
+            sql,parameters = cursor.execute.call_args.args
+            self.assertEqual(sql.count('?'),len(parameters))
+            self.assertEqual(parameters[0],42)
+            self.assertNotIn('execution_value',sql)
+            connection.add_output_converter.assert_called_once()
+            cursor.close.assert_called_once()
+            connection.close.assert_called_once()
+
+    def test_database_errors_keep_safe_status_and_short_circuit(self):
+        for resource,state,status in ((f'api-{self.route}-fence.sql','08001',503),
+                                      (f'api-{self.route}-page.sql','HYT00',504)):
+            def fail(name,*args,**kwargs):
+                if name==resource:
+                    raise pyodbc.OperationalError(state,'private-diagnostic-canary')
+                return self.query_fixture(name,*args,**kwargs)
+            self.query.side_effect = fail
+            with self.assertLogs(self.app.logger,level='ERROR') as logged:
+                response = self.get()
+            self.assertEqual(response.status_code,status)
+            self.assertNotIn('private-',response.get_data(as_text=True)+'\n'.join(logged.output))

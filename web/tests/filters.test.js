@@ -445,7 +445,7 @@ test('clicking a card/header/scope with an open Status draft commits one merged 
   }
 });
 
-test('a timeline drill with an open Status draft commits status and bucket range once (UX B3, Codex R1-1)', t => {
+test('a timeline drill with an open Status draft commits status and bucket range once', t => {
   const dom = setup(t); dom.open('status');
   const status = dom.get('#status'); status.children[1].checked = true; status.dispatchEvent(new Event('change'));
   const drill = dom.document.createElement('button'); drill.dataset.selectionAction = '';
@@ -459,7 +459,7 @@ test('a timeline drill with an open Status draft commits status and bucket range
   assert.deepEqual([dom.applied.at(-1).status, dom.applied.at(-1).from, dom.applied.at(-1).to], [[1], range.from, range.to]);
 });
 
-test('a single timeline click keeps the Status draft visible and cancellable or committable (F001)', t => {
+test('a single timeline click keeps the Status draft visible and cancellable or committable', t => {
   for (const finish of ['Escape', 'Done', 'focused Done', 'outside focus']) {
     const dom = setup(t); dom.open('status');
     const status = dom.get('#status'), panel = dom.get('[data-filter-panel="status"]');
@@ -500,7 +500,7 @@ test('a single timeline click keeps the Status draft visible and cancellable or 
   }
 });
 
-test('a canceled selection pointer leaves Status open and allows a later keyboard close (F002)', t => {
+test('a canceled selection pointer leaves Status open and allows a later keyboard close', t => {
   for (const action of ['selectionAction', 'selectionLink', 'sort', 'executionLink']) {
     const dom = setup(t); dom.open('status');
     const status = dom.get('#status'), panel = dom.get('[data-filter-panel="status"]');
@@ -517,7 +517,7 @@ test('a canceled selection pointer leaves Status open and allows a later keyboar
   }
 });
 
-test('a timeline double click keeps an open Status draft through its first click (UX B3, Codex R2-1)', t => {
+test('a timeline double click keeps an open Status draft through its first click', t => {
   const dom = setup(t); dom.open('status');
   const status = dom.get('#status'); status.children[1].checked = true; status.dispatchEvent(new Event('change'));
   const bar = dom.document.createElement('g'); bar.dataset.selectionAction = '';
@@ -572,7 +572,7 @@ test('a fragment-only history entry keeps the applied selection; a changed query
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('O7: the default range reads in days and exact timestamps sit under a closed Advanced disclosure', () => {
+test('the default range reads in days and exact timestamps sit under a closed Advanced disclosure', () => {
   const settings = metadata();
   settings.limits = { ...settings.limits, default_range_hours: 360 };
   const dom = filtersDOM(settings);
@@ -590,7 +590,7 @@ const templates = new URL('../../dashboard/templates/app/', import.meta.url);
 const readTemplate = name => readFileSync(new URL(name, templates), 'utf8');
 const overview = readTemplate('index.html'), historyPanel = readTemplate('history-panel.html');
 
-test('G4: picker fields have native clear buttons and only folder and project retain an All choice', () => {
+test('picker fields have native clear buttons and only folder and project retain an All choice', () => {
   assert.match(overview, /\{% for kind in \['folder', 'project'\] %\}/);
   assert.match(overview, /data-all-scope="\{\{ kind \}\}">All \{\{ kind \}\}s<\/button>/);
   assert.doesNotMatch(overview, /data-all-scope="package"/);
@@ -617,7 +617,7 @@ function mount(t, hours = 24, maximum = 4320) {
 
 for (const [hours, label, pressed] of [[24, 'Last 24 hours', '24h'], [168, 'Last 7 days', '7d'],
   [360, 'Last 15 days', null], [25, 'Last 25 hours', null], [720, 'Last 30 days', '30d'], [4320, 'Last 180 days', '180d']]) {
-  test(`B5 ${hours} default hours: trigger label, matching pressed preset and absent range URL`, t => {
+  test(`${hours} default hours: trigger label, matching pressed preset and absent range URL`, t => {
     const dom = mount(t, hours);
     assert.equal(rangeLabel(dom.applied[0], 'Europe/London', hours), label);
     assert.equal(dom.get('[data-filter-label="created"]').textContent, label);
@@ -636,7 +636,7 @@ for (const [hours, label, pressed] of [[24, 'Last 24 hours', '24h'], [168, 'Last
   });
 }
 
-test('B5 explicit preset selection and Reset keep the existing URL semantics and pressed state', t => {
+test('explicit preset selection and Reset keep the existing URL semantics and pressed state', t => {
   const dom = mount(t);
   dom.get('[data-open-filter="created"]').click();
   dom.get('[data-created-preset="7d"]').click();
@@ -651,7 +651,7 @@ test('B5 explicit preset selection and Reset keep the existing URL semantics and
   assert.equal(dom.get('[data-created-preset="24h"]').getAttribute('aria-pressed'), 'true');
 });
 
-test('B5 empty custom range reports the concise error and never applies it', t => {
+test('an empty custom range reports the concise error and never applies it', t => {
   const dom = mount(t);
   dom.get('[data-open-filter="created"]').click();
   dom.get('[data-created-preset="custom"]').click();
@@ -661,7 +661,7 @@ test('B5 empty custom range reports the concise error and never applies it', t =
   assert.equal(dom.get('[data-created-preset="custom"]').getAttribute('aria-pressed'), 'true');
 });
 
-test('B4 the capped 180-day preset leaves the flow while the remaining presets keep their order', async t => {
+test('the capped 180-day preset leaves the flow while the remaining presets keep their order', async t => {
   const dom = mount(t, 24, 744);
   const buttons = dom.form.querySelectorAll('[data-created-preset]');
   assert.deepEqual(buttons.filter(button => !button.hidden).map(button => button.dataset.createdPreset),

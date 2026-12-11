@@ -12,7 +12,7 @@ const metadata = historyMetadata();
 const settle = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
 const scoped = '?match=exact&folder=Folder&project=Project&package=Main.dtsx';
 
-test('B3 standalone History reveals new pages and Rows while Refresh, sorting and initial load keep position', async t => {
+test('standalone History reveals new pages and Rows while Refresh, sorting and initial load keep position', async t => {
   const dom = screen(t, scoped, { respond: params => jsonResponse(historyPage([historyRow('5')], {
     direction: params.direction, limit: Number(params.limit), has_more: true, next_cursor: 'page-two',
   })) });
@@ -386,7 +386,7 @@ const memory = (value = null) => {
   return { data, getItem: key => data.get(key) ?? null, setItem: (key, item) => data.set(key, item) };
 };
 
-test('H1: an unscoped page hides results controls and refresh until a scope is loaded', async t => {
+test('an unscoped page hides results controls and refresh until a scope is loaded', async t => {
   const dom = rowsScreen(t, '');
   await settleOnce();
   assert.equal(dom.history().length, 0);
@@ -402,14 +402,14 @@ test('H1: an unscoped page hides results controls and refresh until a scope is l
   for (const key of ['history-poll-status', 'history-refresh', 'history-poll-toggle']) assert.equal(dom.get(key).hidden, false, key);
 });
 
-test('H2: URLs without match= still mean LIKE, so existing bookmarks keep their scope', async t => {
+test('URLs without match= still mean LIKE, so existing bookmarks keep their scope', async t => {
   const dom = rowsScreen(t, '?package=Main.dtsx');
   await settleOnce();
   assert.equal(dom.inputs.match.value, 'like');
   assert.equal(new URL(dom.history()[0], 'https://example.test').searchParams.get('match'), 'like');
 });
 
-test('N1: a status preset applies to the loaded scope, keeps the unapplied draft and says so', async t => {
+test('a status preset applies to the loaded scope, keeps the unapplied draft and says so', async t => {
   const dom = rowsScreen(t, scoped);
   await settleOnce();
   dom.inputs.package.value = 'Draft.dtsx';
@@ -426,7 +426,7 @@ test('N1: a status preset applies to the loaded scope, keeps the unapplied draft
   assert.match(dom.get('history-scope-notice').textContent, /not applied yet/);
 });
 
-test('N2: switching to Exact clears pure wildcards and explains literal * and %', async t => {
+test('switching to Exact clears pure wildcards and explains literal * and %', async t => {
   const dom = rowsScreen(t, '?match=like&folder=*&project=Pro%25&package=*');
   await settleOnce();
   dom.inputs.match.value = 'exact';
@@ -439,7 +439,7 @@ test('N2: switching to Exact clears pure wildcards and explains literal * and %'
   assert.equal(dom.history().length, 1, 'switching mode sends nothing');
 });
 
-test('H2/H5: the page states how many packages it mixes and how many runs the chart plots', async t => {
+test('the page states how many packages it mixes and how many runs the chart plots', async t => {
   const dom = rowsScreen(t, '?match=like&folder=*&project=*&package=Main%25', () => [historyRow('6'),
     historyRow('5', { folder_name: 'Other folder' })]);
   await settleOnce();
@@ -454,7 +454,7 @@ test('H2/H5: the page states how many packages it mixes and how many runs the ch
   assert.doesNotMatch(single.get('history-status').textContent, /packages/);
 });
 
-test('H4: the chart choice is remembered, and Enter or double click opens the execution', async t => {
+test('the chart choice is remembered, and Enter or double click opens the execution', async t => {
   const store = memory('closed');
   const closed = rowsScreen(t, scoped, undefined, store);
   await settleOnce();
@@ -479,7 +479,7 @@ test('H4: the chart choice is remembered, and Enter or double click opens the ex
   assert.match(href, /\/executions\/5\?history=/);
 });
 
-test('R1 (Codex): while idle, header sort, an open Custom popover and an invalid URL cannot start the broad read', async t => {
+test('while idle, header sort, an open Custom popover and an invalid URL cannot start the broad read', async t => {
   const dom = rowsScreen(t, '');
   await settleOnce();
   dom.get('history-header-execution_id').dispatchEvent(new Event('click'));
@@ -497,7 +497,7 @@ test('R1 (Codex): while idle, header sort, an open Custom popover and an invalid
   assert.match(invalid.get('history-scope-notice').textContent, /^Invalid history link/);
 });
 
-test('B4 R1-3: the History tab title follows direct URLs, Back/Forward and the idle page', async t => {
+test('the History tab title follows direct URLs, Back/Forward and the idle page', async t => {
   const dom = rowsScreen(t, scoped);
   await settleOnce();
   assert.equal(dom.document.title, 'History · Main.dtsx · SSIS Dashboard');

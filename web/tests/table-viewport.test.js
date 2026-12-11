@@ -21,7 +21,7 @@ function screen(t, { list = () => overviewPage(), summary = () => timelineSummar
   return { ...dom, view, selected, calls };
 }
 
-test('R1-2: header stickiness and clipping depend on a measured fit, never on width alone', async t => {
+test('header stickiness and clipping depend on a measured fit, never on width alone', async t => {
   const dom = screen(t);
   dom.scroll.clientWidth = 900;
   await dom.view.apply(selection());
@@ -81,7 +81,7 @@ function geometry(window, table, scroll, toolbar) {
 }
 const page = () => ({ data: [], meta: { generated_at: wireTime } });
 
-test('B3 viewport: a header below the viewport is revealed, and non-sticky headers visible at zero stay put', async () => {
+test('viewport: a header below the viewport is revealed, and non-sticky headers visible at zero stay put', async () => {
   const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
   const toolbar = dom.root.querySelector('[data-executions-toolbar]');
   const measured = geometry(dom.window, table, dom.scroll, toolbar);
@@ -100,7 +100,7 @@ test('B3 viewport: a header below the viewport is revealed, and non-sticky heade
   viewport.dispose();
 });
 
-test('B3 a deferred reveal is cancelled by a subsequent load, restore, selection or disposal', async () => {
+test('a deferred reveal is cancelled by a subsequent load, restore, selection or disposal', async () => {
   for (const cancel of ['load', 'restore', 'selection', 'dispose']) {
     const dom = overviewDOM(), table = dom.root.querySelector('[data-execution-table]');
     const toolbar = dom.root.querySelector('[data-executions-toolbar]');

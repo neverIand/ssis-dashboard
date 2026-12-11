@@ -66,7 +66,7 @@ test('a page without a skip link or main region mounts nothing', () => {
   assert.equal(typeof mountSkipLink(root), 'function');
 });
 
-test('O9: names get break opportunities after separators while their text stays identical', () => {
+test('names get break opportunities after separators while their text stays identical', () => {
   const dom = overviewDOM(), node = dom.document.createElement('a');
   breakableText(node, 'Load_Fact_Sales.dtsx');
   assert.equal(node.textContent, 'Load_Fact_Sales.dtsx');
@@ -86,7 +86,7 @@ function dispatch(node, type, target, key) {
   node.dispatchEvent(event); return event;
 }
 
-test('a restored popover stays visible after its trigger scrolls beyond either viewport edge (F001)', () => {
+test('a restored popover stays visible after its trigger scrolls beyond either viewport edge', () => {
   const document = { documentElement: { clientWidth: 360, clientHeight: 812 } };
   const panel = { ownerDocument: document, style: {}, getBoundingClientRect: () => ({ width: 340, height: 474 }) };
   for (const [anchor, top] of [

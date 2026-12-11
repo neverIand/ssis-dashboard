@@ -491,7 +491,7 @@ const failedPage = rows => ({ ...envelope(rows), meta: { ...envelope().meta, fro
 const failedSummary = () => ({ ...envelope({ total: 2, by_status: [{ code: 4, name: 'failed', count: 1 },
   { code: 7, name: 'succeeded', count: 1 }] }), meta: { ...envelope().meta, from, to, status_scope: 'all' } });
 
-test('O2/O9: overview rows expose status for the failed-row marker and render breakable package names', async () => {
+test('overview rows expose status for the failed-row marker and render breakable package names', async () => {
   const dom = overviewDOM();
   const view = mountOverview(dom.root, { metadata: failedSettings, appBase: '/app/',
     api: { get: async resource => resource === 'executions'
@@ -508,7 +508,7 @@ test('O2/O9: overview rows expose status for the failed-row marker and render br
   view.dispose();
 });
 
-test('O1/O2/O8: count links inherit level colour; failed rows have a non-colour-only edge; mid widths keep right columns', async () => {
+test('count links inherit level colour; failed rows have a non-colour-only edge; mid widths keep right columns', async () => {
   const sheet = await loadStylesheet();
   await expectStyle(assert, sheet, '.number-cell[data-level] a', 'color', 'inherit');
   for (const status of [4, 6]) {
@@ -580,7 +580,7 @@ function screen(t, { list = () => overviewPage(), summary = () => timelineSummar
   return { ...dom, view, selected, calls };
 }
 
-test('O10: a same-page refresh marks new and status-changed rows only; the first load marks none', async t => {
+test('a same-page refresh marks new and status-changed rows only; the first load marks none', async t => {
   let refreshed = false;
   const dom = screen(t, { list: () => listPage(refreshed ? [row('4', 2), row('3', 7), row('2', 2)] : [row('3', 2), row('2', 2)]) });
   await dom.view.apply(selection());
@@ -595,7 +595,7 @@ test('O10: a same-page refresh marks new and status-changed rows only; the first
   assert.ok(dom.body.children.every(node => node.dataset.changed === undefined), 'marks clear when nothing changes');
 });
 
-test('O5/K2: the Other card names its parts; package links leave the Tab order to the equivalent ID link', async t => {
+test('the Other card names its parts; package links leave the Tab order to the equivalent ID link', async t => {
   const dom = screen(t, { summary: () => ({ ...timelineSummary(), data: { total: 13, by_status: [
     { code: 1, name: 'created', count: 2 }, { code: 2, name: 'running', count: 5 }, { code: 4, name: 'failed', count: 2 },
     { code: 7, name: 'succeeded', count: 4 }] } }) });
@@ -609,7 +609,7 @@ test('O5/K2: the Other card names its parts; package links leave the Tab order t
   assert.equal(pkg.getAttribute('href'), id.getAttribute('href'));
 });
 
-test('R1-4: rows appearing on a refresh after an empty page are marked new', async t => {
+test('rows appearing on a refresh after an empty page are marked new', async t => {
   let refreshed = false;
   const dom = screen(t, { list: () => listPage(refreshed ? [row('9', 2)] : []) });
   await dom.view.apply(selection());
@@ -618,7 +618,7 @@ test('R1-4: rows appearing on a refresh after an empty page are marked new', asy
   assert.notEqual(dom.body.children[0].dataset.changed, undefined);
 });
 
-test('G4: overview Started shows only its time on the Created date, keeping the full value in title', async t => {
+test('overview Started shows only its time on the Created date, keeping the full value in title', async t => {
   const settings = timelineMetadata(), dom = overviewDOM();
   const sameDay = { ...overviewPage().data[0], execution_id: '2', created_at: '2026-10-17T10:00:00.0000000Z',
     started_at: '2026-10-17T10:00:34.0000000Z' };
@@ -650,7 +650,7 @@ const estimateSummary = () => ({ ...envelope({ total: 3, by_status: [{ code: 2, 
   meta: { ...envelope().meta, from, to, status_scope: 'all' } });
 const nb = text => text.split(' · ').map(part => part.replaceAll(' ', '\u00a0')).join(' · ');
 
-test('C4: running rows compare elapsed with the typical duration, flag an overrun and never show a percentage', async t => {
+test('running rows compare elapsed with the typical duration, flag an overrun and never show a percentage', async t => {
   const dom = overviewDOM();
   let rows = [estimateItem('3'), estimateItem('2', { elapsed_seconds: 1800 }), estimateItem('1', { estimate: null })];
   const view = mountOverview(dom.root, { metadata: estimateSettings, appBase: '/app/',
@@ -718,7 +718,7 @@ function overview(t) {
 }
 const pagingSelection = changes => validateSelection({ ...defaultSelection(timelineMetadata()), ...changes }, timelineMetadata());
 
-test('B3 Overview: Next/Previous/First/Rows wait for the new page; refresh, sort and filters leave the window alone', async t => {
+test('Overview: Next/Previous/First/Rows wait for the new page; refresh, sort and filters leave the window alone', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const dom = overview(t);
   await dom.view.apply(pagingSelection());

@@ -40,7 +40,7 @@ function mounted(t, { metadata = eventMetadata(), hash = '', legacy = '/ops/exec
 }
 const partial = params => ({ ...params, has_unidentified_events: true, availability: 'unknown' });
 
-test('G1: with events disabled, counts and a visible link open legacy event lists by an explicit click only', async t => {
+test('with events disabled, counts and a visible link open legacy event lists by an explicit click only', async t => {
   const dom = mounted(t, { metadata: eventMetadata(false) });
   await flush(); await flush();
   assert.equal(dom.calls.some(call => call.resource.endsWith('/events')), false, 'no event request');
@@ -59,7 +59,7 @@ test('G1: with events disabled, counts and a visible link open legacy event list
   assert.equal(dom.get('first-error').hidden, true);
 });
 
-test('G1: the legacy link stays hidden without errors, with events enabled, or without a legacy base', async t => {
+test('the legacy link stays hidden without errors, with events enabled, or without a legacy base', async t => {
   for (const options of [{ metadata: eventMetadata(false), detail: failed(0) }, {}, { metadata: eventMetadata(false), legacy: null }]) {
     const dom = mounted(t, options);
     await flush(); await flush();
@@ -70,7 +70,7 @@ test('G1: the legacy link stays hidden without errors, with events enabled, or w
   assert.equal(dom.field('errors').getAttribute('href'), null);
 });
 
-test('D2: only an unsearched, time-ascending first Errors page names the earliest recorded error', async t => {
+test('only an unsearched, time-ascending first Errors page names the earliest recorded error', async t => {
   const dom = mounted(t);
   await flush(); await flush();
   assert.equal(dom.calls.filter(call => call.resource.endsWith('/events')).length, 1, 'no extra request');
@@ -86,7 +86,7 @@ test('D2: only an unsearched, time-ascending first Errors page names the earlies
   assert.match(dom.get('first-error-message').textContent, /^— Error 1:/);
 });
 
-test('D2: a later qualifying page replaces the line, and executions without errors show none', async t => {
+test('a later qualifying page replaces the line, and executions without errors show none', async t => {
   let first = '1';
   const dom = mounted(t, { events: params => eventPage([errorRow(first)], params) });
   await flush(); await flush();
@@ -98,7 +98,7 @@ test('D2: a later qualifying page replaces the line, and executions without erro
   assert.equal(quiet.get('first-error').hidden, true);
 });
 
-test('R1-1: event denial removes the earliest-error text and link, not just hides them', async t => {
+test('event denial removes the earliest-error text and link, not just hides them', async t => {
   let denied = false;
   const dom = mounted(t, { events: params => {
     if (denied) throw new ApiError('http', { status: 403 });
@@ -114,7 +114,7 @@ test('R1-1: event denial removes the earliest-error text and link, not just hide
   assert.equal(dom.get('first-error-link').getAttribute('href'), null);
 });
 
-test('R1-2: a failed return to the first page keeps the earliest error from page one', async t => {
+test('a failed return to the first page keeps the earliest error from page one', async t => {
   let failFirst = false;
   const dom = mounted(t, { events: params => {
     if (!params.cursor && failFirst) throw new ApiError('http', { status: 503 });
@@ -129,7 +129,7 @@ test('R1-2: a failed return to the first page keeps the earliest error from page
   assert.match(dom.get('first-error-message').textContent, /^— Error 1:/);
 });
 
-test('R-04: errors without a public ID hide the earliest-error summary, also after a complete page', async t => {
+test('errors without a public ID hide the earliest-error summary, also after a complete page', async t => {
   let coverage = 'partial';
   const dom = mounted(t, { events: params => eventPage([errorRow('9')], coverage === 'partial' ? partial(params) : params) });
   await flush(); await flush();
@@ -149,7 +149,7 @@ test('R-04: errors without a public ID hide the earliest-error summary, also aft
   assert.match(dom.get('events-status').textContent, /no public numeric ID/);
 });
 
-test('R-04: from page two, the header link returns to page one with one cursorless request', async t => {
+test('from page two, the header link returns to page one with one cursorless request', async t => {
   const dom = mounted(t, { events: params => eventPage([errorRow(params.cursor ? '7' : '1')], { ...params,
     has_more: !params.cursor, next_cursor: params.cursor ? null : 'event-next' }) });
   await flush(); await flush();
@@ -162,7 +162,7 @@ test('R-04: from page two, the header link returns to page one with one cursorle
   assert.match(dom.get('first-error-message').textContent, /^— Error 1:/);
 });
 
-test('R-03: an inactive 50-row Warnings page and the full error message can be collected; the excerpt stays', () => {
+test('an inactive 50-row Warnings page and the full error message can be collected; the excerpt stays', () => {
   // A separate process started with --expose-gc, so no V8 flag changes after startup in this test process.
   const result = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(new URL('./header-retention-gc.mjs', import.meta.url))],
     { encoding: 'utf8', timeout: 60000 });
