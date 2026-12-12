@@ -237,6 +237,133 @@ class DetectorTests(unittest.TestCase):
         clock.now = 63
         self.assertEqual(d.poll_once()[0], [{'kind': 'created', 'execution_id': '2', 'status': 2, 'ended_at': None}])
 
+    def test_a_slow_read_follows_the_gaps_it_finds_for_a_whole_window_after_it_ends(self):
+        """Full-review R-02: a slow seed or poll page does not shorten the gap window of the IDs it finds."""
+        def slow(read, clock, seconds):
+            def wrapped(*args):
+                clock.now += seconds
+                return read(*args)
+            return wrapped
+        created = {'kind': 'created', 'execution_id': '2', 'status': 7, 'ended_at': None}
+
+        # A seed that ends 20 s after it began: gap 2 is followed until 50, not 30.
+        fake, clock = Fake({1: (7, None), 3: (7, None)}), Clock()
+        d = Detector(CONFIG, read_seed=slow(fake.read_seed, clock, 20), read_poll=fake.read_poll, clock=clock,
+                     limits=Limits(gap_seconds=30))
+        d.poll_once()
+        self.assertEqual(d._state.gaps, {2: 50})
+        for now in (25, 35, 45):
+            clock.now = now
+            d.poll_once()
+        fake.ops[2] = (7, None)
+        clock.now = 49
+        self.assertEqual(d.poll_once()[0], [created])
+
+        # A first poll page that ends 20 s after it began.
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock)
+        d.poll_once()
+        fake.ops[3] = (7, None)
+        clock.now = 5
+        fake.on_poll = lambda: setattr(clock, 'now', clock.now + 20)
+        d.poll_once()
+        fake.on_poll = None
+        self.assertEqual(d._state.gaps, {2: 55})
+        for now in (30, 40, 50):
+            clock.now = now
+            d.poll_once()
+        fake.ops[2] = (7, None)
+        clock.now = 54
+        self.assertEqual(d.poll_once()[0], [created])
+
+        # A later page of the same cycle begins and ends after the first.
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock, limits=Limits(new_rows=10, gap_seconds=30))
+        d.poll_once()
+        fake.ops.update({i: (7, None) for i in range(2, 22) if i != 15})
+        clock.now = 5
+        fake.on_poll = lambda: setattr(clock, 'now', clock.now + 10)
+        d.poll_once()
+        self.assertEqual((fake.polls, d._state.gaps), (2, {15: 55}), 'page two ended at 25')
+
+        # A later page also ends gaps from when it began: with room for one gap, page two's final read of
+        # gap 2 (expiry 31) makes room for gap 20.
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock, limits=Limits(new_rows=10, gaps=1, gap_seconds=30))
+        d.poll_once()
+        fake.ops[3] = (7, None)
+        clock.now = 1
+        d.poll_once()
+        self.assertEqual(d._state.gaps, {2: 31})
+        fake.ops.update({i: (7, None) for i in range(4, 24) if i != 20})
+        clock.now = 29
+        fake.on_poll = lambda: setattr(clock, 'now', clock.now + 2)
+        events, _ = d.poll_once()
+        self.assertNotIn({'kind': 'resync', 'reason': 'gap-limit'}, events)
+        self.assertEqual((d._state.gaps, d.status()['complete']), ({20: 63}, True))
+
+    def test_a_reseed_reads_a_gap_due_its_final_read_and_a_slow_seed_is_not_an_outage(self):
+        """Full-review R-02 review: a reseed at a gap's expiry looks it up; outages are measured from a seed's end."""
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock, limits=Limits(gaps=4, gap_seconds=60))
+        d.poll_once()
+        clock.now = 5
+        fake.ops[3] = (7, None)
+        d.poll_once()                                        # gap 2 expires at 65
+        fake.ops.update({i: None for i in range(4, 21)})
+        clock.now = 6
+        d.poll_once()                                        # 2 is now below any seed's lookback
+        clock.now = 64
+        fake.fail = ValueError('bad row')
+        with self.assertRaises(ValueError):
+            d.poll_once()
+        fake.fail = None
+        clock.now = 65
+        d.poll_once()
+        self.assertEqual(fake.carried[-1], [2], 'the reseed at its expiry is the final read of gap 2')
+        self.assertEqual(d._state.gaps, {}, 'still missing at its expiry: no longer followed')
+
+        fake, clock = Fake({1: (7, None)}), Clock()
+
+        def slow_seed(*args):
+            clock.now += 56
+            return fake.read_seed(*args)
+        d = Detector(CONFIG, read_seed=slow_seed, read_poll=fake.read_poll, clock=clock, limits=Limits(gap_seconds=60))
+        d.poll_once()
+        clock.now = 61
+        d.poll_once()
+        self.assertEqual((fake.seeds, fake.polls), (1, 1), 'a seed that ended at 56 is followed by a poll')
+
+    def test_a_slow_overflow_stays_blind_from_its_end_and_a_long_cycle_is_not_an_outage(self):
+        """Full-review R-02 review: blindness starts when the overflowing page ends; outages count from the last page."""
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock, limits=Limits(gaps=2, gap_seconds=60))
+        d.poll_once()
+        fake.ops[10] = (7, None)                             # eight missing IDs overflow two gaps
+        clock.now = 30
+        fake.on_poll = lambda: setattr(clock, 'now', clock.now + 25)
+        self.assertEqual(d.poll_once()[0][-1], {'kind': 'resync', 'reason': 'gap-limit'})
+        fake.on_poll = None
+        for now in (60, 90, 114):
+            clock.now = now
+            d.poll_once()
+        self.assertEqual(fake.seeds, 1, 'blind until 115, a window after the page ended at 55')
+        clock.now = 115
+        d.poll_once()
+        self.assertEqual((fake.seeds, d.status()['complete']), (2, True))
+
+        fake, clock = Fake({1: (7, None)}), Clock()
+        d = detector(fake, clock, limits=Limits(new_rows=10, gap_seconds=60))
+        d.poll_once()
+        fake.ops.update({i: (7, None) for i in range(2, 2002)})
+        clock.now = 5
+        fake.on_poll = lambda: setattr(clock, 'now', clock.now + 14)
+        self.assertEqual(d.poll_once()[1], True)
+        self.assertEqual(clock.now, 75, 'five pages: the last began at 61')
+        clock.now = 80
+        d.poll_once()
+        self.assertEqual(fake.seeds, 1, 'a backlog read page by page is not an outage')
+
     def test_a_long_interval_is_not_mistaken_for_an_outage(self):
         fake, clock = Fake({1: (2, None)}), Clock()
         d = Detector(CONFIG, read_seed=fake.read_seed, read_poll=fake.read_poll, clock=clock, interval=120)

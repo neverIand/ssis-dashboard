@@ -76,7 +76,7 @@ class ChangeDetectionSQLTests(unittest.TestCase):
 
     def start(self, limits, now=0, previous=None):
         state = ChangeState(limits)
-        carry = sorted(previous.carry(now)) if previous is not None else []
+        carry = sorted(previous.carry()) if previous is not None else []
         events = state.seed(self.run_sql('seed', seed_parameters(limits, carry)), now, previous)
         return state, events, self.snapshot()
 

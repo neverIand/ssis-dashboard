@@ -137,22 +137,27 @@ class Detector:
         published, more = [], False
         try:
             if reseed:
-                # The replaced state's unexpired gaps are re-read by the seed and kept. The state is
-                # swapped only after a successful seed, so a failed one loses nothing.
+                # The replaced state's unresolved gaps are re-read by the seed, which keeps those still missing
+                # and open. The state is swapped only after a successful seed, so a failed one loses nothing.
                 previous = state if state.seeded else self._previous
-                carry = previous.carry(now) if previous is not None else {}
+                carry = previous.carry() if previous is not None else {}
                 fresh = changes.ChangeState(self.limits)
-                events = fresh.seed(self._read_seed(self.config, self.limits, sorted(carry)), now, previous)
+                rows = self._read_seed(self.config, self.limits, sorted(carry))
+                finished = self._clock()
+                events = fresh.seed(rows, now, previous, observed=finished)
                 self._state, self._previous, self._last_seed = fresh, None, now
                 # A seed proves nothing about the next poll: health waits for one.
                 self._publish(events, state=fresh, polled=False)
                 published += events
             else:
-                for _ in range(MAX_PAGES):
+                for page in range(MAX_PAGES):
+                    # Each page ends gaps from when its read began and opens new ones from when it ended.
+                    started = now if page == 0 else self._clock()
                     rows, requested = self._read_poll(self.config, state, self.limits)
-                    events, more = state.apply(rows, requested, now)
+                    events, more = state.apply(rows, requested, started, observed=self._clock())
                     self._publish(events, state=state, polled=True)
                     published += events
+                    self._last_success = started
                     if not more or self._stop.is_set():
                         break
         except Exception as error:
@@ -171,7 +176,11 @@ class Detector:
         self._failures = 0
         if not reseed:
             self._bad_polls = 0
-        self._last_success = now
+        # Outages are measured from the start of the last poll page read (set above, page by page, so a long
+        # cycle is not one), or from a seed's end: its gaps' windows open there, and a seed slower than the gap
+        # window must not count as an outage that triggers the next seed.
+        if reseed:
+            self._last_success = finished
         return published, more
 
     def _run(self):

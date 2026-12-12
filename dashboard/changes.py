@@ -69,12 +69,15 @@ def _rows(rows):
             split[source].append(row['execution_id'])
             continue
         wire.execution_status(row['status'])
+        wire.utc_timestamp(row['end_time'])  # validated before any state changes, as events serialize it
         split[source].append((_identifier(row['execution_id']), (row['status'], row['end_time'])))
     return split
 
 
 class ChangeState:
-    """Pure state: no I/O, no clock. Callers pass query rows and a monotonic `now` in seconds."""
+    """Pure state: no I/O, no clock. Callers pass query rows and monotonic times in seconds: `now`, taken
+    before the read, ends the gaps whose final re-read it was; `observed`, taken after the read (default
+    `now`), starts the gap and blind windows the read opens, so a slow read does not shorten them."""
 
     def __init__(self, limits=Limits()):
         self.limits = limits
@@ -88,41 +91,44 @@ class ChangeState:
     def seeded(self):
         return self.high is not None
 
-    def _add_gaps(self, previous, top, present, now):
-        """Record IDs in (previous, top) that hold no visible operation. Returns False on overflow."""
+    def _add_gaps(self, previous, top, present, observed):
+        """Record IDs in (previous, top) that hold no visible operation, followed for a gap window from `observed`.
+        Returns False on overflow."""
         missing = (top - previous - 1) - sum(1 for i in present if previous < i < top)
         if missing <= 0:
             return True
         if missing + len(self.gaps) > self.limits.gaps:
-            self._blind(now)
+            self._blind(observed)
             return False
         for execution_id in range(previous + 1, top):
             if execution_id not in present:
-                self.gaps[execution_id] = now + self.limits.gap_seconds
+                self.gaps[execution_id] = observed + self.limits.gap_seconds
         return True
 
-    def _blind(self, now):
-        self.blind_until = max(self.blind_until or now, now + self.limits.gap_seconds)
+    def _blind(self, observed):
+        self.blind_until = max(self.blind_until or observed, observed + self.limits.gap_seconds)
 
     def can_complete(self, now):
         """Whether a reseed now can restore an exact state (no untracked gap is still owed)."""
         return self.blind_until is None or now >= self.blind_until
 
-    def carry(self, now):
-        """Gaps a reseed must keep following: those whose final read is still to come."""
-        return {i: expiry for i, expiry in self.gaps.items() if expiry > now}
+    def carry(self):
+        """Gaps a reseed must look up: every unresolved gap, including one whose final read is due. The seed
+        keeps following those still missing whose window is open when it begins."""
+        return dict(self.gaps)
 
     def _incomplete(self, reason, events):
         if self.complete:
             self.complete = False
             events.append(_event('resync', reason=reason))
 
-    def seed(self, rows, now, previous=None):
+    def seed(self, rows, now, previous=None, observed=None):
         """Start (or restart) from a seed read. Consumers must reload: the only event is `resync`.
-        `previous` is the state being replaced: its unexpired gaps (`carry`, sent to the seed query)
-        stay followed. Its gap overflow, or a mark that moved past the lookback since its own mark,
+        `previous` is the state being replaced: its unresolved gaps (`carry`, sent to the seed query)
+        stay followed while still missing and open at `now`. Its gap overflow, or a mark that moved past the lookback since its own mark,
         keeps this state incomplete until `blind_until`."""
-        carry = previous.carry(now) if previous is not None else {}
+        carry = previous.carry() if previous is not None else {}
+        observed = now if observed is None else observed
         split = _rows(rows)
         if len(split[0]) != 1:
             raise ValueError('The seed must return one high-water row.')
@@ -141,19 +147,24 @@ class ChangeState:
         # The query reads the committed IDs before the actives, so an execution that committed in
         # between is missing from `window` but active: it is followed as active, not as a gap.
         seen = window | {i for i, _ in actives}
-        gaps = {i: now + self.limits.gap_seconds
-                for i in range(max(0, high - self.limits.gaps) + 1, high) if i not in seen}
+        # New gaps are only IDs no earlier state examined: those above its mark. IDs at or below it are carried
+        # (each keeps its own window; one past its expiry has had its final read here) or already resolved.
+        # A mark that moved down (its top operation is gone) brings unexamined IDs into the lookback: no floor then.
+        floor = max(0, high - self.limits.gaps)
+        if previous is not None and previous.seeded and previous.high <= high:
+            floor = max(floor, previous.high)
+        gaps = {i: observed + self.limits.gap_seconds for i in range(floor + 1, high) if i not in seen and i not in carry}
         for i, expiry in carry.items():
-            if i <= high and i not in seen:
-                gaps[i] = max(expiry, gaps.get(i, expiry))
+            if i <= high and i not in seen and expiry > now:
+                gaps[i] = expiry
         blind = previous.blind_until if previous is not None else None
         self.blind_until = blind if blind is not None and blind > now else None
         if previous is not None and previous.seeded and previous.high < high - self.limits.gaps:
             # IDs between the previous mark and the lookback were never examined; they may commit.
-            self._blind(now)
+            self._blind(observed)
         if len(gaps) > self.limits.gaps:
             gaps = dict(sorted(gaps.items())[-self.limits.gaps:])
-            self._blind(now)
+            self._blind(observed)
         self.gaps = gaps
         reason = 'start'
         if self.blind_until is not None:
@@ -164,14 +175,16 @@ class ChangeState:
         return [_event('resync', reason=reason)]
 
     def tracked(self):
-        """IDs to re-read this poll: every tracked active execution and every unexpired gap."""
+        """IDs to re-read this poll: every tracked active execution and every unresolved gap, including one
+        due its final read."""
         return sorted(self.active) + sorted(self.gaps)
 
-    def apply(self, rows, requested, now):
+    def apply(self, rows, requested, now, observed=None):
         """Turn one poll result into events. Returns (events, more): more means the page was full
         and the caller should read the next one."""
         if not self.seeded:
             raise RuntimeError('Seed the change state before applying a poll.')
+        observed = now if observed is None else observed
         requested = set(requested)
         split = _rows(rows)
         if any(type(item) is not tuple for item in split[0]):
@@ -228,7 +241,7 @@ class ChangeState:
             if value[0] in ACTIVE_STATUSES:
                 self.active[execution_id] = value
         if window:
-            if not self._add_gaps(self.high, top, present, now):
+            if not self._add_gaps(self.high, top, present, observed):
                 self._incomplete('gap-limit', events)
             self.high = top
         if len(self.active) > self.limits.tracked:

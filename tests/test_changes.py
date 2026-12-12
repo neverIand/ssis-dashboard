@@ -36,7 +36,7 @@ def seed_rows(ops, limits, carry=()):
 def reseed(state, ops, limits, now):
     """What the detector does: a fresh state seeded with the replaced state's unexpired gaps."""
     fresh = ChangeState(limits)
-    return fresh, fresh.seed(seed_rows(ops, limits, state.carry(now)), now, state)
+    return fresh, fresh.seed(seed_rows(ops, limits, state.carry()), now, state)
 
 
 def poll_rows(ops, after, requested, limits):
@@ -120,6 +120,63 @@ class ChangeStateScenarios(unittest.TestCase):
         self.assertEqual(sorted(self.state.gaps), [], 'expired gaps go after their final read')
         self.ops[7] = (2, None)
         self.assertEqual(self.poll(now=62), [], 'an ID that commits after its gap expired is not seen')
+
+    def test_a_read_opens_gap_windows_when_it_ends_and_closes_them_from_when_it_began(self):
+        """Full-review R-02: `observed` starts new gap windows; `now` decides whether a read was a gap's final one."""
+        state = ChangeState(self.limits)
+        state.seed(seed_rows(self.ops, self.limits), 0, observed=20)
+        self.assertEqual(state.gaps, {5: 50})
+        self.ops[9] = None  # 7 and 8 are allocated but not committed
+        requested = state.tracked()
+        state.apply(poll_rows(self.ops, state.high, requested, self.limits), requested, 45, observed=58)
+        self.assertEqual(state.gaps, {5: 50, 7: 88, 8: 88}, 'a read begun before 5 expired is not its final read')
+        requested = state.tracked()
+        state.apply(poll_rows(self.ops, state.high, requested, self.limits), requested, 50, observed=70)
+        self.assertEqual(state.gaps, {7: 88, 8: 88}, 'a read begun at the expiry is the final one')
+
+    def test_a_slow_seed_past_the_lookback_stays_blind_for_a_window_after_it_ends(self):
+        self.ops.update({i: None for i in range(7, 31)})
+        fresh = ChangeState(self.limits)
+        fresh.seed(seed_rows(self.ops, self.limits, self.state.carry()), 100, self.state, observed=110)
+        self.assertEqual((fresh.complete, fresh.blind_until), (False, 140))
+        self.assertEqual((fresh.can_complete(139), fresh.can_complete(140)), (False, True))
+
+    def test_a_reseed_keeps_a_carried_gap_s_own_window_and_never_reopens_an_expired_one(self):
+        limits = Limits(new_rows=3, tracked=4, gaps=2, gap_seconds=30)
+        ops = {1: (7, T0), 3: (7, T0)}                       # 2 is allocated but not committed
+        state = ChangeState(limits)
+        state.seed(seed_rows(ops, limits), 0)
+        self.assertEqual(state.gaps, {2: 30})
+        kept = ChangeState(limits)
+        kept.seed(seed_rows(ops, limits, state.carry()), 29, state, observed=40)
+        self.assertEqual(kept.gaps, {2: 30}, 'open when the seed began: followed until its own expiry')
+        ended = ChangeState(limits)
+        ended.seed(seed_rows(ops, limits, state.carry()), 30, state, observed=40)
+        self.assertEqual(ended.gaps, {}, 'the seed at its expiry was its final read; the lookback does not reopen it')
+        requested = state.tracked()
+        state.apply(poll_rows(ops, state.high, requested, limits), requested, 30)
+        self.assertEqual(state.gaps, {}, 'a poll at its expiry was its final read')
+        later = ChangeState(limits)
+        later.seed(seed_rows(ops, limits, state.carry()), 95, state)
+        self.assertEqual(later.gaps, {}, 'a later reseed does not reopen a gap resolved below the previous mark')
+
+    def test_a_mark_that_moves_down_looks_for_gaps_in_its_whole_lookback(self):
+        limits = Limits(new_rows=3, tracked=4, gaps=4, gap_seconds=30)
+        ops = {7: (7, T0), 8: (7, T0), 9: (7, T0), 10: (7, T0)}
+        state = ChangeState(limits)
+        state.seed(seed_rows(ops, limits), 0)
+        del ops[10]                                          # the top operation is gone; 6 is still allocated
+        later = ChangeState(limits)
+        later.seed(seed_rows(ops, limits, state.carry()), 100, state)
+        self.assertEqual((later.high, later.gaps), (9, {6: 130}))
+
+    def test_a_rejected_poll_changes_no_state(self):
+        self.ops[5] = (7, 'not a timestamp')
+        requested = self.state.tracked()
+        before = (self.state.high, dict(self.state.active), dict(self.state.gaps))
+        with self.assertRaises((TypeError, ValueError)):
+            self.state.apply(poll_rows(self.ops, self.state.high, requested, self.limits), requested, 1)
+        self.assertEqual((self.state.high, self.state.active, self.state.gaps), before)
 
     def test_removed_active_execution_is_reported(self):
         del self.ops[2]
