@@ -1,5 +1,5 @@
 import { presetHours, SelectionError, validateSelection } from './selection.js';
-import { calendarBound, defaultRangePreset, localCandidates, projectTime } from './time-range.js';
+import { calendarBound, defaultRangePreset, localCandidates, presetRange, projectTime } from './time-range.js';
 import { mountClearButton } from './ui.js';
 
 export function mountRangeEditor(form, { metadata, listen, onChoose }) {
@@ -14,17 +14,26 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
   for (const [key, field] of Object.entries(fields)) {
     field.clear = mountClearButton(get(`[data-clear-exact="${key}"]`), field.exact, listen);
   }
-  let original = null, dirty = new Set(), mode = null;
+  let original = null, dirty = new Set(), mode = null, serverTime = () => null;
   const exact = new Set();
-  const zone = metadata.display_timezone;
+  const zone = metadata.display_timezone, maxHours = metadata.limits.max_range_hours;
+  // Today runs from local midnight to the server's time now, so whether it fits the maximum changes through the day.
+  const todayProblem = (now = serverTime()) => {
+    if (now === null) return '';
+    try { presetRange('today', now, zone, maxHours); return ''; } catch (error) { return error.message; }
+  };
   for (const button of presets) {
     const value = button.dataset.createdPreset;
     // Hide presets longer than the configured maximum instead of leaving dead buttons.
     button.hidden = button.disabled = (presetHours[value] ?? 0) > metadata.limits.max_range_hours;
     listen(button, 'click', () => {
-      mode = value; notice.textContent = '';
+      // The time Today was checked at is the time its first read uses, so the check and the read agree.
+      const at = value === 'today' ? serverTime() : null;
+      notice.textContent = value === 'today' ? todayProblem(at) : '';
+      if (notice.textContent) return;
+      mode = value;
       if (mode === 'custom') { show(); fields.from.date.focus(); }
-      else choose({ created: mode, from: null, to: null });
+      else choose({ created: mode, from: null, to: null }, at === null ? {} : { serverTime: at });
     });
   }
   function show() {
@@ -76,9 +85,9 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
       show();
     });
   }
-  function choose(range) {
+  function choose(range, options = {}) {
     validateSelection({ ...original, ...range }, metadata);
-    onChoose(range);
+    onChoose(range, options);
   }
   listen(use, 'click', () => {
     if (!original || mode !== 'custom') return;
@@ -103,7 +112,8 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
     }
   });
   return {
-    open(selection, effectiveWindow = null) {
+    open(selection, effectiveWindow = null, now = () => null) {
+      serverTime = now;
       // An applied custom range keeps a blank bound blank (its server default follows the other bound); a preset or
       // the default window starts from the window it read.
       const custom = selection.from !== null || selection.to !== null;
@@ -117,7 +127,13 @@ export function mountRangeEditor(form, { metadata, listen, onChoose }) {
         field.date.value = projected.date; field.time.value = projected.time;
         field.exact.value = original[key] ?? ''; field.occurrence.value = '';
       }
-      notice.textContent = ''; show();
+      // Hide Today while it is longer than the maximum; an applied Today that has grown too long says so.
+      const problem = todayProblem(), today = presets.find(button => button.dataset.createdPreset === 'today');
+      if (today) today.hidden = today.disabled = problem !== '';
+      // The panel focuses its autofocus control when it opens: the first preset it shows.
+      const first = presets.find(button => !button.hidden);
+      for (const button of presets) button.autofocus = button === first;
+      notice.textContent = mode === 'today' ? problem : ''; show();
     },
     cancel: () => { original = null; },
   };

@@ -97,6 +97,69 @@ test('Today starts at the first real instant when local midnight is skipped', as
   assert.equal(run.state.page.meta.from, '2026-09-06T04:00:00.0000000Z');
 });
 
+test('Today longer than the maximum is not read: on a restored link and on a refresh that crosses the cap', async t => {
+  // Full-review R-07: the selection is valid, but its window grows through the day.
+  const short = { ...metadata, display_timezone: 'UTC', limits: { ...metadata.limits, max_range_hours: 12 } };
+  const late = rolling(t, { metadata: short, serverTime: '2026-10-17T13:00:00.1234567Z' });
+  await late.owner.apply(parseSelection('?created=today', short));
+  assert.equal(late.calls.length, 0);
+  assert.equal(late.state.error.message, 'Today is now longer than the 12-hour maximum. Choose another creation window.');
+
+  const run = rolling(t, { metadata: short, serverTime: '2026-10-17T11:59:00.1234567Z' });
+  await run.owner.apply(parseSelection('?created=today', short));
+  assert.equal(run.state.error, null);
+  const reads = run.calls.length;
+  run.advance(60000);
+  await run.owner.refresh();
+  assert.equal(run.calls.length, reads, 'nothing is read once Today is 12 hours and a second long');
+  assert.match(run.state.error.message, /^Today is now longer than the 12-hour maximum/);
+
+  // A Today choice checked at the cap reads with that time, though the clock has since moved past it.
+  const checked = rolling(t, { metadata: short, serverTime: '2026-10-17T12:00:00.0010000Z' });
+  await checked.owner.apply(parseSelection('?created=today', short), { serverTime: '2026-10-17T12:00:00Z' });
+  assert.equal(checked.state.error, null);
+  const list = checked.calls.find(call => call.resource === 'executions');
+  assert.deepEqual([list.params.from, list.params.to], ['2026-10-17T00:00:00Z', '2026-10-17T12:00:00Z']);
+});
+
+test('Today chosen again while page one loads reads again at the newer time', async t => {
+  const utc = { ...metadata, display_timezone: 'UTC' };
+  const held = [];
+  const owner = createOverview({ metadata: utc, serverTime: '2026-10-17T23:59:55Z', monotonicNow: () => 0,
+    autoRefresh: false, publish: () => {}, api: { get: (resource, { params }) => new Promise(resolve => held.push({ resource, params, resolve })) } });
+  t.after(owner.dispose);
+  const today = parseSelection('?created=today', utc);
+  void owner.apply(today);
+  await flush();
+  void owner.apply(today, { serverTime: '2026-10-18T00:00:05Z' });
+  await flush();
+  assert.deepEqual(held.filter(call => call.resource === 'executions').map(call => [call.params.from, call.params.to]),
+    [['2026-10-17T00:00:00Z', '2026-10-17T23:59:55.0000000Z'], ['2026-10-18T00:00:00Z', '2026-10-18T00:00:05Z']]);
+  void owner.apply(today);
+  await flush();
+  assert.equal(held.filter(call => call.resource === 'executions').length, 2, 'the same selection without a new time waits');
+});
+
+test('a Today past the maximum offers no Retry or Refresh advice, only its way out', async t => {
+  const short = { ...metadata, display_timezone: 'UTC', limits: { ...metadata.limits, max_range_hours: 12 } };
+  const dom = overviewDOM();
+  const view = mountOverview(dom.root, { metadata: short, appBase: '/ops/app/', serverTime: '2026-10-17T13:00:00Z',
+    monotonicNow: () => 0, api: { get: async () => { throw new Error('no read expected'); } } });
+  t.after(view.dispose);
+  await view.apply(parseSelection('?created=today', short));
+  const status = dom.root.querySelector('[data-poll-status]');
+  assert.equal(dom.root.querySelector('[data-list-retry]').hidden, true);
+  assert.match(status.title, /Today is now longer than the 12-hour maximum\. Choose another creation window\./);
+  assert.doesNotMatch(status.title, /Refresh/);
+});
+
+test('the mounted Overview gives the filters its server-anchored time for Today', t => {
+  const view = mountOverview(overviewDOM().root, { metadata, appBase: '/ops/app/', serverTime: wireTime, monotonicNow: () => 0,
+    api: { get: async () => new Promise(() => {}) } });
+  t.after(view.dispose);
+  assert.equal(view.serverTime(), wireTime);
+});
+
 test('relative page one rolls on refresh, Previous and First page; deeper cursors replay exact bounds', async t => {
   const run = rolling(t), value = selection('?created=24h');
   await run.owner.apply(value);

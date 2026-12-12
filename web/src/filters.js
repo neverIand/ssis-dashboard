@@ -13,6 +13,7 @@ import { mountClearButton, positionPopover } from './ui.js';
 const submitKey = event => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229;
 
 export function mountFilters(root, { metadata, api, appBase, onApplied = () => {}, effectiveWindow = () => null,
+  serverTime = () => null,
   isRefreshPaused }) {
   const document = root.ownerDocument, window = document.defaultView;
   const form = root.querySelector('#overview-filters');
@@ -92,22 +93,25 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
     orderNotice.textContent = '';
     onApplied(selection, options);
   }
-  function commit() {
+  function commit(options) {
     if (session.applied === null) return;
     try {
       const before = selectionSearch(session.applied, metadata);
       const selection = session.apply();
       writeUrl(selection); showDraft();
-      if (selectionSearch(selection, metadata) !== before) showApplied(selection);
+      // A Today chosen again reads again, at the time it was checked: a Today that was too long, or empty at
+      // midnight, recovers without waiting for Refresh.
+      if (selectionSearch(selection, metadata) !== before || options?.serverTime) showApplied(selection, options);
     } catch (error) { notice.textContent = error instanceof SelectionError ? error.message : 'Filters could not be applied.'; }
   }
-  function select(changes) {
+  // options.serverTime: the server time a Today choice was checked at, for its first read.
+  function select(changes, options) {
     let value = { ...session.draft, ...changes };
     if ('folder' in changes && changes.folder !== session.draft.folder && !('project' in changes)) value.project = null;
     value = validateSelection(value, metadata);
     close({ commitStatus: false });
     session.update(value);
-    commit();
+    commit(options);
   }
   function writeUrl(selection, replace = false) {
     const url = appBase + selectionSearch(selection, metadata) + window.location.hash;
@@ -218,9 +222,9 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
     listen(all, 'click', () => chooseScope(key, null));
   }
 
-  const range = mountRangeEditor(form, { metadata, listen, onChoose(bounds) {
+  const range = mountRangeEditor(form, { metadata, listen, onChoose(bounds, options) {
     const trigger = opened?.trigger;
-    select(bounds); trigger?.focus();
+    select(bounds, options); trigger?.focus();
   } });
   for (const trigger of form.querySelectorAll('[data-open-filter]')) {
     const key = trigger.dataset.openFilter;
@@ -240,7 +244,7 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
       if (picker) picker.open();
       else if (key === 'package') {
         setPackageName(session.applied.package ?? ''); packageStatus.textContent = ''; packageEdited = false;
-      } else if (key === 'created') range.open(session.draft, effectiveWindow());
+      } else if (key === 'created') range.open(session.draft, effectiveWindow(), serverTime);
     });
     listen(panel, 'toggle', position);
   }

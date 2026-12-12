@@ -19,7 +19,7 @@ This page explains the behaviour of the native screens at `/app/` that the scree
 
 ### Created range
 
-- **Relative presets.** Today, Last 24 hours, Last 7 days, Last 30 days and Last 180 days stay relative in the URL. Page one works its window out again from server time on every refresh. A deeper page keeps the exact window it was opened with.
+- **Relative presets.** Today, Last 24 hours, Last 7 days, Last 30 days and Last 180 days stay relative in the URL. Page one works its window out again from server time on every refresh. A deeper page keeps the exact window it was opened with. Presets longer than the server's maximum range are not offered. Today runs from local midnight, so it is hidden once it grows past that maximum, and an open Today page then stops with a note to choose another window.
 - **Hidden presets.** A preset longer than `API_MAX_RANGE_HOURS` is hidden, so Last 180 days needs at least 4320.
 - **Default window.** It uses the server default (`HOUR_SPAN` hours).
 - **Custom range.** It applies only on **Use range**. Calendar dates use the display time zone. A date-only range includes both dates, and **Include time** makes the end exclusive.

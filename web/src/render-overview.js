@@ -1,7 +1,7 @@
 import { createDisplay, errorLabel, formatCode, formatId, refreshStatus } from './display.js';
 import { executionHref } from './detail-navigation.js';
 import { createOverview } from './overview.js';
-import { selectionSearch } from './selection.js';
+import { SelectionError, selectionSearch } from './selection.js';
 import { mountTimeline } from './render-timeline.js';
 import { reserveLoadingSpace } from './loading-space.js';
 import { readRefreshPause, saveRefreshPause } from './refresh-pause.js';
@@ -232,7 +232,9 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     autoPaused = state.poll.paused;
     pollToggle.disabled = state.selection === null;
     pollingButton(pollToggle, autoPaused);
-    listRetry.hidden = state.phase !== 'list-error' && !(state.busy && !listRetry.hidden);
+    // A window the selection cannot have (Today past the maximum) is not retried: its message names the way out.
+    const unreadable = state.error instanceof SelectionError;
+    listRetry.hidden = unreadable || (state.phase !== 'list-error' && !(state.busy && !listRetry.hidden));
     listRetry.disabled = state.selection === null;
     listRetry.setAttribute('aria-disabled', String(state.busy));
     // Native disabling blurs a focused button on every automatic refresh. Keep
@@ -278,7 +280,7 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     if (page) dotStatus(pollStatus, refreshState, [...details, refreshState.detail]);
     else if (state.selection && !failed) dotStatus(pollStatus, refreshState, ['Loading executions', refreshState.detail]);
     else inlineStatus(pollStatus, failed ? `⚠ ${failed}` : 'No selection',
-      [...details, state.selection ? refreshState.detail : ''].filter(Boolean).join(' · '));
+      [...details, state.selection && !unreadable ? refreshState.detail : ''].filter(Boolean).join(' · '));
     tipWindow.textContent = page
       ? ` Window: ${display.timestamp(page.meta.from)} → ${display.timestamp(page.meta.to)} (end exclusive).` : '';
     const counts = state.summary ? Object.fromEntries(state.summary.data.by_status.map((item) => [item.code, item.count])) : null;
@@ -363,6 +365,7 @@ export function mountOverview(root, { api, metadata, appBase, serverTime = null,
     request: owner.request,
     streamChanged: owner.streamChanged,
     effectiveWindow: owner.effectiveWindow,
+    serverTime: owner.serverTime,
     get autoPaused() { return autoPaused; },
     dispose() {
       owner.dispose();

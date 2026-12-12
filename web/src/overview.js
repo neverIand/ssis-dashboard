@@ -247,7 +247,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     }
   }
 
-  async function load(index, { notice = '', operation = 'page', carrySummary = false, cycle = loop.begin() } = {}) {
+  async function load(index, { notice = '', operation = 'page', carrySummary = false, cycle = loop.begin(),
+    serverTime = null } = {}) {
     const previousPage = operation === 'refresh' ? state.page : null;
     requested = null;
     // Counts cover all statuses of the scope and window, so a status, sort or size change keeps them on view while reloading.
@@ -264,7 +265,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       pageStale: previousPage !== null, summaryStale: previousSummary !== null, operation, error: null, notice });
     try {
       const bounds = cohort ? { from: cohort.from, to: cohort.to }
-        : selection.created ? presetRange(selection.created, clock.read(), metadata.display_timezone) : {};
+        : selection.created ? presetRange(selection.created, serverTime ?? clock.read(), metadata.display_timezone,
+          metadata.limits.max_range_hours) : {};
       if (selection.created) validateSelection({ ...selection, created: null, ...bounds }, metadata);
       if (bounds.from || bounds.to) requested = { from: bounds.from ?? null, to: bounds.to ?? null };
       const params = { ...selectionParams(selection), ...bounds, ...(cursor === null ? {} : { cursor }) };
@@ -303,9 +305,11 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
     }
   }
 
-  async function apply(selection, { restore = false } = {}) {
+  // serverTime: the time a Today choice was checked at, which its first read uses so the two agree.
+  async function apply(selection, { restore = false, serverTime = null } = {}) {
     if (disposed) return;
-    if (busy() && state.operation === 'page' && context?.index === 0 && selection !== null
+    // The same selection already loading page one is not read twice, unless Today was chosen again at a newer time.
+    if (busy() && state.operation === 'page' && context?.index === 0 && selection !== null && serverTime === null
         && state.selection !== null && key(selection) === key(state.selection)) return;
     remember();
     cancel();
@@ -323,7 +327,7 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       && counted.every(field => state.selection[field] === selection[field]);
     context = saved ? { ...saved, entries: [...saved.entries] } : { entries: [null], index: 0, cohort: null };
     state = { ...state, selection };
-    return load(context.index, { carrySummary });
+    return load(context.index, { carrySummary, serverTime });
   }
 
   function refresh() {
@@ -372,6 +376,8 @@ export function createOverview({ api, metadata, publish, timeoutMs = 30000,
       if (state.page) return { from: state.page.meta.from, to: state.page.meta.to };
       return requested && { ...requested };
     },
+    // The server-anchored time now, for presets that depend on it (Today).
+    serverTime: () => clock.read(),
     toggleTimeline, retryTimeline,
     setTimelineBucket(bucket) {
       if (!['day','hour'].includes(bucket)) throw new TypeError('Choose Day or Hour.');

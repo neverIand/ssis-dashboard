@@ -343,6 +343,49 @@ test('after a denied Load more, Retry lists the folders again from the first and
   assert.deepEqual(cursors, [null, 'second', null, 'second']);
 });
 
+test('Today is hidden while it is longer than the maximum and refused once it grows past it', t => {
+  // Full-review R-07: Today uses the server-anchored time and the display zone, as the page does when it reads.
+  const short = { ...settings, display_timezone: 'UTC', limits: { ...settings.limits, max_range_hours: 12, default_range_hours: 12 } };
+  let now = '2026-10-17T11:00:00Z';
+  const mountAt = query => {
+    const dom = filtersDOM(short, query), applied = [];
+    const filters = mountFilters(dom.root, { metadata: short, appBase: '/dashboard/app/', serverTime: () => now,
+      onApplied: (selection, options) => applied.push({ ...selection, options }), api: { get: async () => envelope() } });
+    t.after(() => filters.dispose());
+    return { dom, applied, today: dom.get('[data-created-preset="today"]'), notice: dom.get('[data-time-notice]') };
+  };
+  const { dom, applied, today, notice } = mountAt('');
+  dom.open('created');
+  assert.equal(today.hidden, false);
+  assert.equal(today.autofocus, true);
+  // At the cap itself Today is accepted, and its first read uses the time it was checked at.
+  now = '2026-10-17T12:00:00Z';
+  today.click();
+  assert.deepEqual([applied.at(-1).created, applied.at(-1).options], ['today', { serverTime: '2026-10-17T12:00:00Z' }]);
+  // Choosing the applied Today again reads again (a Today that failed recovers), at the time of that click.
+  now = '2026-10-17T11:00:00Z';
+  dom.open('created'); today.click();
+  assert.deepEqual([applied.at(-1).created, applied.at(-1).options], ['today', { serverTime: '2026-10-17T11:00:00Z' }]);
+  dom.open('created');
+  const before = applied.length;
+  now = '2026-10-17T12:00:01Z';
+  today.click();
+  assert.equal(notice.textContent, 'Today is now longer than the 12-hour maximum. Choose another creation window.');
+  assert.equal(applied.length, before, 'nothing applied');
+  dom.close(); dom.open('created');
+  // The applied Today has now grown too long: hidden, and the panel says why.
+  assert.deepEqual([today.hidden, notice.textContent], [true, 'Today is now longer than the 12-hour maximum. Choose another creation window.']);
+  // The panel's autofocus moves to the first preset it shows (here Custom: the rolling presets exceed 12 hours).
+  const shown = dom.form.querySelectorAll('[data-created-preset]').filter(button => !button.hidden);
+  assert.deepEqual(shown.map(button => button.dataset.createdPreset), ['custom']);
+  assert.deepEqual([today.autofocus, shown[0].autofocus], [false, true]);
+
+  const restored = mountAt('?created=today');
+  restored.dom.open('created');
+  assert.equal(restored.today.hidden, true);
+  assert.match(restored.notice.textContent, /^Today is now longer than the 12-hour maximum/);
+});
+
 test('unchanged closes send nothing; status Done, outside pointer and keyboard focus each commit once', t => {
   const dom = setup(t);
   dom.open('status'); dom.close(); dom.open('created'); dom.close();

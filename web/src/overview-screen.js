@@ -36,6 +36,7 @@ export function mountOverviewScreen(root) {
         stream: live?.stream ?? null, onSelect: changes => filters.select(changes) });
       live?.attach(overview);
       filters = mountFilters(root, { metadata, api, appBase: config.app_base, effectiveWindow: overview.effectiveWindow,
+        serverTime: overview.serverTime,
         isRefreshPaused: () => overview.autoPaused,
         onApplied: (selection, options) => { void overview.apply(selection, options); } });
     } catch (error) {

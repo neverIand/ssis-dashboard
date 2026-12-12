@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calendarBound, dayStart, localCandidates, nextDate, presetRange, projectTime, rangeLabel } from '../src/time-range.js';
-import { timestampTicks } from '../src/selection.js';
+import { SelectionError, timestampTicks } from '../src/selection.js';
 
 test('creation range labels retain seconds in the fixed display-zone format', () => {
   assert.equal(rangeLabel({from:'2026-10-17T16:00:01.1234567Z',to:'2026-10-17T17:30:02Z'}, 'Europe/London'),
@@ -89,6 +89,28 @@ test('projection handles precise instants before 1970 and year boundaries withou
   assert.equal(nextDate('2024-02-28'), '2024-02-29');
   assert.throws(() => nextDate('2026-02-29'));
   assert.throws(() => nextDate('9999-12-31'));
+});
+
+test('Today is refused once it is longer than the maximum: a 25-hour day, a short maximum, a skipped midnight', () => {
+  // Full-review R-07. Europe/London, 25 October 2026: 25 hours long; at 23:30 local (UTC) Today has run 24.5 hours.
+  const late = '2026-10-25T23:30:00Z';
+  assert.throws(() => presetRange('today', late, 'Europe/London', 24), error => error instanceof SelectionError && /^Today is now longer than the 24-hour maximum/.test(error.message));
+  assert.deepEqual(presetRange('today', late, 'Europe/London', 25), { from: '2026-10-24T23:00:00Z', to: late });
+  // An ordinary day under a 12-hour maximum: early and late local times, the boundary itself included.
+  for (const now of ['2026-10-17T00:00:00.0000001Z', '2026-10-17T11:59:59Z', '2026-10-17T12:00:00Z']) {
+    assert.equal(presetRange('today', now, 'UTC', 12).from, '2026-10-17T00:00:00Z', now);
+  }
+  assert.throws(() => presetRange('today', '2026-10-17T12:00:00.0000001Z', 'UTC', 12), /12-hour maximum/);
+  // America/Santiago, 6 September 2026: the day starts at 01:00 (04:00 UTC), so at 15:00 UTC it has run 11 hours.
+  assert.equal(presetRange('today', '2026-09-06T15:00:00Z', 'America/Santiago', 11).from, '2026-09-06T04:00:00Z');
+  assert.throws(() => presetRange('today', '2026-09-06T15:00:00Z', 'America/Santiago', 10), /10-hour maximum/);
+  // At local midnight itself Today is empty, with or without a maximum.
+  for (const max of [12, null]) {
+    assert.throws(() => presetRange('today', '2026-10-17T00:00:00Z', 'UTC', max), /^Error: Today has only just begun/);
+  }
+  // Without a maximum nothing changes, and rolling presets are not affected by one.
+  assert.equal(presetRange('today', late, 'Europe/London').from, '2026-10-24T23:00:00Z');
+  assert.equal(presetRange('24h', late, 'Europe/London', 12).to, late);
 });
 
 test('relative presets use the supplied server instant, keep 100ns precision and respect local today', () => {

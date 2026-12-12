@@ -124,12 +124,20 @@ export function calendarBound(date, time, timeZone, { end = false, includeTime =
   return selected.value;
 }
 
-export function presetRange(preset, serverTime, timeZone) {
+// With maxHours, Today (local midnight to now) is refused once it is longer: it grows through the day, and a
+// clock-change day can run to 25 hours.
+export function presetRange(preset, serverTime, timeZone, maxHours = null) {
   const now = timestampTicks(serverTime);
   if (preset === 'today') {
+    let from;
     try {
-      return { from: dayStart(projectTime(serverTime, timeZone, true).date, timeZone), to: serverTime };
+      from = dayStart(projectTime(serverTime, timeZone, true).date, timeZone);
     } catch { throw new SelectionError('The start of today is unavailable. Choose a custom range.'); }
+    if (now <= timestampTicks(from)) throw new SelectionError('Today has only just begun. Try again in a moment.');
+    if (maxHours !== null && now - timestampTicks(from) > BigInt(maxHours) * 36000000000n) {
+      throw new SelectionError(`Today is now longer than the ${maxHours}-hour maximum. Choose another creation window.`);
+    }
+    return { from, to: serverTime };
   }
   const hours = presetHours[preset];
   if (!hours) throw new SelectionError('Choose a creation window.');
