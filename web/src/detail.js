@@ -90,9 +90,11 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
   let state = { phase: 'idle', executionId, response: null, terminal: false, error: null, stale: false,
     operation: 'initial', sectionBusy: null, activeTab: null, ...sections };
   const busy = () => state.phase === 'loading';
+  // Next needs the following cursor in the current path, not just a page that once had more.
+  const canNext = key => Boolean(state[key].page?.meta.has_more) && paths[key].entries[paths[key].index + 1] !== undefined;
   const show = poll => publish({ ...state, busy: busy(), poll, ...Object.fromEntries(keys.map(key => [key, {
     ...state[key], pageNumber: paths[key].index + 1, hasPrevious: !busy() && paths[key].index > 0,
-    hasNext: !busy() && Boolean(state[key].page?.meta.has_more),
+    hasNext: !busy() && canNext(key),
   }])) });
   const loop = createRefreshLoop({ refresh: load, publish: show, paused: !autoRefresh, visible,
     intervalMs: pollIntervalMs, maxIntervalMs: maxPollIntervalMs, stream, now: monotonicNow });
@@ -159,8 +161,14 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
   async function run({ base = true, only = null, index, keep = true, pending = [], cycle: carried = null } = {}) {
     if (disposed || active) return;
     const current = ++generation, previous = state.response, cycle = base ? loop.begin() : carried;
-    const job = { controller: null, timer: null, section: null, reset: new Set(), cycle,
-      queue: new Set(only ? [only, ...pending] : base ? keys.filter(key => state[key].open) : pending) };
+    const job = { controller: null, timer: null, section: null, reset: new Set(), cycle, only,
+      queue: new Set(only ? [only, ...pending] : base ? keys.filter(key => state[key].open) : pending), move: null };
+    if (only && index !== undefined && paths[only].entries[index] !== undefined) {
+      // A new page move replaces any kept from an earlier failure. It belongs to the path as it is now;
+      // a reset of that path during the run cancels it.
+      paths[only] = { ...paths[only], target: null };
+      job.move = { index, path: paths[only] };
+    }
     active = job;
     const refreshing = base && (previous !== null || failedRefresh);
     emit({ phase: 'loading', error: null, stale: base && previous !== null, refreshing,
@@ -197,12 +205,16 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
         job.section = key;
         const previousPage = key === only && !keep ? null : state[key].page;
         updateSection(key, { page: previousPage, stale: previousPage !== null, error: null });
-        try { await readSection(job, current, key, key === only && index !== undefined ? index : paths[key].index, ''); }
+        const attempted = requested(job, key);
+        try { await readSection(job, current, key, attempted, ''); }
         catch (error) {
           if (disposed || current !== generation) return;
           const failure = error instanceof ApiError ? error : new ApiError('invalid_response');
           if (failure.status === 404 && !definitions[key].global) throw failure;
           const retained = transient(failure) && !job.reset.has(key) ? previousPage : null;
+          // Only a temporary failure keeps the requested page for Retry and refresh; any other returns to the page shown.
+          paths[key] = { ...paths[key], target: transient(failure) && !job.reset.has(key) && attempted !== paths[key].index
+            ? attempted : null };
           // Where the section's own read failed: in a full read (or its continuation) or in a section action.
           updateSection(key, { phase: 'error', error: failure, page: retained, stale: retained !== null,
             failedIn: cycle ? 'full' : 'section' });
@@ -221,8 +233,11 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
         const failure = error instanceof ApiError ? error : new ApiError('invalid_response');
         const retained = previous !== null && transient(failure);
         for (const key of keys) {
-          const page = retained ? state[key].page : null;
+          // Rows of a path reset before this read (Latest, a new order) are not that path's page one.
+          const page = retained && paths[key].cohort !== null ? state[key].page : null;
+          const move = requested(job, key);
           if (!retained) paths[key] = emptyPath();
+          else if (job.only === key) paths[key] = { ...paths[key], target: move !== paths[key].index ? move : null };
           // The execution read's own error, which these sections only inherit (failedIn: null).
           updateSection(key, { page, phase: page ? 'error' : 'idle', error: retained ? failure : null, stale: page !== null,
             failedIn: null });
@@ -237,6 +252,9 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     }
   }
   function load() { return run(); }
+  // The page a read of this section asks for: the run's own page move, else one kept from a failed move.
+  const requested = (job, key) => job.only === key && job.move && paths[key] === job.move.path
+    ? job.move.index : paths[key].target ?? paths[key].index;
   const sectionsRead = () => keys.every(key => !state[key].open || state[key].error === null);
   const sectionAction = (key, options = {}) => state.response && state[key].open
     ? run({ ...options, only: key, base: state.phase === 'error' || state.stale }) : undefined;
@@ -246,6 +264,9 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     let pending = [], cycle = null;
     if (!open) {
       active?.queue.delete(key);
+      // Closing cancels the section's page move, running or kept from a failure: reopening reads the page shown.
+      if (active?.only === key) active.move = null;
+      paths[key] = { ...paths[key], target: null };
       if (active?.section === key) {
         pending = [...active.queue];
         cycle = active.cycle;
@@ -269,7 +290,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     updateSection(key, { query });
     return sectionAction(key, { index: 0, keep: false });
   }
-  const next = key => !busy() && state[key].page?.meta.has_more
+  const next = key => !busy() && canNext(key)
     ? sectionAction(key, { index: paths[key].index + 1, keep: false }) : undefined;
   const previous = key => !busy() && paths[key].index > 0
     ? sectionAction(key, { index: paths[key].index - 1, keep: false }) : undefined;
@@ -281,7 +302,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
   function applySection(key, changes) {
     if (disposed || !allowed(key) || !state.response || !state[key].open) return;
     const previous = state[key].query, query = definitions[key].query({ ...previous, ...changes }, metadata);
-    if (active && (active.section === key || active.queue.has(key)) && paths[key].index === 0
+    if (active && (active.section === key || active.queue.has(key)) && paths[key].index === 0 && requested(active, key) === 0
         && Object.keys({ ...previous, ...query }).every(name => query[name] === previous[name])) return;
     const needsBase = state.phase === 'error' || state.stale;
     let pending = [], cycle = null;
@@ -313,8 +334,12 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     }
     // Switching owns the entire visible section set. In-flight base work may finish;
     // obsolete section work is aborted and its generation can never publish again.
-    for (const other of keys) updateSection(other, { open: other === key, page: null, error: null,
-      stale: false, phase: other === key ? 'loading' : 'idle', notice: '' });
+    for (const other of keys) {
+      // A section switched away from drops any page move kept from a failure, as closing does.
+      if (other !== key) paths[other] = { ...paths[other], target: null };
+      updateSection(other, { open: other === key, page: null, error: null,
+        stale: false, phase: other === key ? 'loading' : 'idle', notice: '' });
+    }
     if (key === 'events' && target.kind !== undefined) {
       paths.events = emptyPath();
       updateSection('events', { query: eventQuery({ ...state.events.query, kind: target.kind, q: null }, metadata) });
@@ -322,7 +347,7 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
     tabInitialized = true;
     state = { ...state, activeTab: key };
     loop.reset();
-    if (active) { active.queue.clear(); active.queue.add(key); emit({}); return; }
+    if (active) { active.queue.clear(); active.queue.add(key); active.move = null; emit({}); return; }
     emit({});
     return needsBase ? run() : sectionAction(key, { keep: false, cycle });
   }

@@ -7,6 +7,7 @@ import { detailResponse, runningDetailResponse, detailDOM } from './detail-fixtu
 import { executablePage } from './executable-fixture.js';
 import { mountDetail } from '../src/render-detail.js';
 import { childPage } from './child-fixture.js';
+import { eventMetadata, eventPage, eventRow } from './event-fixture.js';
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(t, get, options = {}) {
@@ -349,4 +350,209 @@ test('after a failed base refresh a newly opened section offers Retry, which rel
   assert.deepEqual(calls, ['executions/17', 'executions/17/children']);
   assert.equal(dom.get('children-retry').hidden, true);
   assert.equal(dom.childBody.children.length, 1);
+});
+
+test('a section page move that fails temporarily keeps its target for Retry and refresh; Latest and lasting failures drop it', async t => {
+  let fail = null;
+  const at = { undefined: 1, c2: 2, c3: 3 };
+  const run = setup(t, (resource, { params }) => {
+    if (resource === 'executions/17') return detailResponse('17');
+    if (fail) { const error = fail; fail = null; return Promise.reject(error); }
+    const index = at[params.cursor];
+    return eventPage([eventRow(String(index))], { ...params, has_more: index < 3, next_cursor: index < 3 ? `c${index + 1}` : null });
+  }, { metadata: eventMetadata(), initialTab: { tab: 'events', kind: 'all' }, autoRefresh: false });
+  const events = run.owner.section('events');
+  const outage = () => new ApiError('http', { status: 503, code: 'database_unavailable' });
+  const lastCursor = () => run.calls.at(-1).params.cursor;
+  const shown = () => [run.state.events.phase, run.state.events.pageNumber, run.state.events.page?.data[0].event_id];
+  await run.owner.load();
+  await events.next();
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+
+  fail = outage();
+  await events.next();
+  assert.equal(lastCursor(), 'c3');
+  assert.deepEqual(shown(), ['error', 2, undefined]);
+  await events.retry();
+  assert.equal(lastCursor(), 'c3');
+  assert.deepEqual(shown(), ['ready', 3, '3']);
+
+  fail = outage();
+  await events.previous();
+  assert.equal(lastCursor(), 'c2');
+  await run.owner.refresh();
+  assert.deepEqual(run.calls.slice(-2).map(call => [call.resource, call.params?.cursor]),
+    [['executions/17', undefined], ['executions/17/events', 'c2']]);
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+
+  fail = outage();
+  await events.next();
+  await events.latest();
+  assert.equal(lastCursor(), undefined);
+  assert.deepEqual(shown(), ['ready', 1, '1']);
+
+  await events.next();
+  fail = new ApiError('http', { status: 400, code: 'invalid_parameter' });
+  await events.next();
+  assert.equal(lastCursor(), 'c3');
+  await events.retry();
+  assert.equal(lastCursor(), 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+});
+
+test('a page-one reset during an outage drops rows of the old path, so Next waits for a page with a following cursor', async t => {
+  let outage = false, base = null;
+  const at = { undefined: 1, c2: 2, c3: 3 };
+  const run = setup(t, (resource, { params } = {}) => {
+    if (resource === 'executions/17') {
+      if (base) return base.promise;
+      return outage ? Promise.reject(new ApiError('http', { status: 503, code: 'database_unavailable' })) : detailResponse('17');
+    }
+    const index = at[params.cursor];
+    return eventPage([eventRow(String(index))], { ...params, has_more: index < 3, next_cursor: index < 3 ? `c${index + 1}` : null });
+  }, { metadata: eventMetadata(), initialTab: { tab: 'events', kind: 'all' }, autoRefresh: false });
+  const events = run.owner.section('events');
+  const shown = () => [run.state.events.pageNumber, run.state.events.page?.data[0].event_id ?? null, run.state.events.hasNext];
+  await run.owner.load();
+  await events.next();
+  outage = true;
+  await run.owner.refresh();
+  assert.deepEqual(shown(), [2, '2', true]);
+  await events.latest();
+  assert.deepEqual(shown(), [1, null, false]);
+  const before = run.calls.length;
+  await events.next();
+  assert.equal(run.calls.length, before);
+  outage = false;
+  await run.owner.refresh();
+  assert.equal(run.calls.at(-1).params.cursor, undefined);
+  assert.deepEqual([run.state.events.phase, ...shown()], ['ready', 1, '1', true]);
+
+  // A new search queued behind the base read of a page move starts at page one.
+  await events.next();
+  outage = true;
+  await run.owner.refresh();
+  outage = false;
+  base = deferred();
+  const move = events.next();
+  events.applyEvents({ q: 'Probe' });
+  base.resolve(detailResponse('17'));
+  base = null;
+  await move;
+  await flush();
+  const read = run.calls.filter(call => call.resource === 'executions/17/events').at(-1);
+  assert.deepEqual([read.params.cursor, read.params.q], [undefined, 'Probe']);
+  assert.deepEqual([run.state.events.phase, ...shown()], ['ready', 1, '1', true]);
+});
+
+test('a page move keeps the rows shown through an outage, yields to a new search, and is not replayed once cancelled', async t => {
+  let outage = false, hold = null, baseHold = null;
+  const at = { undefined: 1, c2: 2, c3: 3 };
+  const run = setup(t, (resource, { params } = {}) => {
+    if (resource === 'executions/17') {
+      if (baseHold) return baseHold.promise;
+      return outage ? Promise.reject(new ApiError('http', { status: 503, code: 'database_unavailable' })) : detailResponse('17');
+    }
+    if (resource === 'executions/17/children') return childPage();
+    if (hold) return hold.promise;
+    const index = at[params.cursor];
+    return eventPage([eventRow(String(index))], { ...params, has_more: index < 3, next_cursor: index < 3 ? `c${index + 1}` : null });
+  }, { metadata: eventMetadata(), initialTab: { tab: 'events', kind: 'all' }, autoRefresh: false });
+  const events = run.owner.section('events');
+  const eventReads = () => run.calls.filter(call => call.resource === 'executions/17/events');
+  const shown = () => [run.state.events.phase, run.state.events.pageNumber, run.state.events.page?.data[0].event_id ?? null];
+  await run.owner.load();
+  await events.next();
+
+  // Previous during an outage keeps page two's rows; after recovery a refresh reads page one.
+  outage = true;
+  await run.owner.refresh();
+  await events.previous();
+  assert.deepEqual(shown(), ['error', 2, '2']);
+  outage = false;
+  await run.owner.refresh();
+  assert.equal(eventReads().at(-1).params.cursor, undefined);
+  assert.deepEqual(shown(), ['ready', 1, '1']);
+
+  // An unchanged search applied while a retried move to page one is reading resets to page one.
+  await events.next();
+  hold = deferred();
+  const failing = events.previous();
+  hold.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await failing;
+  const held = hold = deferred();
+  const retry = run.owner.refresh();
+  await flush();
+  hold = null;
+  events.applyEvents({ q: null });
+  held.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await retry;
+  await flush();
+  assert.deepEqual(shown(), ['ready', 1, '1']);
+
+  // A Next cancelled by a tab switch is not replayed on return.
+  await events.next();
+  const aborted = hold = deferred();
+  const cancelled = events.next();
+  run.owner.selectTab({ tab: 'children' });
+  hold = null;
+  aborted.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await cancelled;
+  await flush();
+  run.owner.selectTab({ tab: 'events' });
+  await flush();
+  assert.equal(eventReads().at(-1).params.cursor, 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+
+  // Nor is one whose execution read was still pending at the switch and then failed.
+  outage = true;
+  await run.owner.refresh();
+  outage = false;
+  const pending = baseHold = deferred();
+  const move = events.next();
+  run.owner.selectTab({ tab: 'children' });
+  baseHold = null;
+  pending.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await move;
+  await flush();
+  await run.owner.refresh();
+  run.owner.selectTab({ tab: 'events' });
+  await flush();
+  assert.equal(eventReads().at(-1).params.cursor, 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+
+  // A later move replaces the one kept from a failed Next, even when that later move is cancelled.
+  hold = deferred();
+  const failedNext = events.next();
+  hold.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await failedNext;
+  const superseding = hold = deferred();
+  const back = events.previous();
+  run.owner.selectTab({ tab: 'children' });
+  hold = null;
+  superseding.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await back;
+  await flush();
+  run.owner.selectTab({ tab: 'events' });
+  await flush();
+  assert.equal(eventReads().at(-1).params.cursor, 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '2']);
+
+  // A Retry of a failed Next cancelled by a switch is not replayed, nor is the kept move itself.
+  hold = deferred();
+  const failed = events.next();
+  hold.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await failed;
+  const retrying = hold = deferred();
+  const retried = events.retry();
+  assert.equal(eventReads().at(-1).params.cursor, 'c3');
+  run.owner.selectTab({ tab: 'children' });
+  hold = null;
+  retrying.reject(new ApiError('http', { status: 503, code: 'database_unavailable' }));
+  await retried;
+  await flush();
+  run.owner.selectTab({ tab: 'events' });
+  await flush();
+  assert.equal(eventReads().at(-1).params.cursor, 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '2']);
 });

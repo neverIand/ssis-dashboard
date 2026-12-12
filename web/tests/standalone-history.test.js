@@ -400,3 +400,54 @@ test('a clear (×) button shows while a scope field has text; it empties the fie
   dom.form.dispatchEvent(new Event('input'));
   assert.equal(clear.hidden, false, 'typing shows it again');
 });
+
+test('a page move that fails temporarily keeps its target for Retry and refresh; Latest, a new selection and lasting failures drop it', async t => {
+  let fail = null;
+  const at = { undefined: 1, c2: 2, c3: 3 };
+  const run = setup(t, ({ params }) => {
+    if (fail) { const error = fail; fail = null; return Promise.reject(error); }
+    const index = at[params.cursor];
+    return Promise.resolve(page(params, { has_more: index < 3, next_cursor: index < 3 ? `c${index + 1}` : null },
+      [historyRow(String(40 - 10 * index))]));
+  });
+  const outage = () => new ApiError('http', { status: 503, code: 'database_unavailable' });
+  const lastCursor = () => run.calls.at(-1).params.cursor;
+  const shown = () => [run.state.phase, run.state.pageNumber, run.state.page?.data[0].execution_id];
+  await run.owner.load();
+  await run.owner.next();
+  assert.deepEqual(shown(), ['ready', 2, '20']);
+
+  fail = outage();
+  await run.owner.next();
+  assert.equal(lastCursor(), 'c3');
+  assert.deepEqual(shown(), ['error', 2, undefined]);
+  await run.owner.retry();
+  assert.equal(lastCursor(), 'c3');
+  assert.deepEqual(shown(), ['ready', 3, '10']);
+
+  fail = outage();
+  await run.owner.previous();
+  await run.owner.refresh();
+  assert.equal(lastCursor(), 'c2');
+  assert.deepEqual(shown(), ['ready', 2, '20']);
+
+  fail = outage();
+  await run.owner.next();
+  await run.owner.latest();
+  assert.equal(lastCursor(), undefined);
+  assert.deepEqual(shown(), ['ready', 1, '30']);
+
+  await run.owner.next();
+  fail = outage();
+  await run.owner.next();
+  await run.owner.select(defaults());
+  assert.equal(lastCursor(), undefined);
+  assert.deepEqual(shown(), ['ready', 1, '30']);
+
+  await run.owner.next();
+  fail = new ApiError('http', { status: 400, code: 'invalid_parameter' });
+  await run.owner.next();
+  await run.owner.retry();
+  assert.equal(lastCursor(), undefined);
+  assert.deepEqual(shown(), ['ready', 1, '30']);
+});

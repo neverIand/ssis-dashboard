@@ -9,7 +9,8 @@ const empty = () => ({ open: true, phase: 'idle', page: null, error: null, stale
 export function createHistoryLoader({ api, metadata, selection, publish, paused = false, visible = true, timeoutMs = 30000,
   stream = null, monotonicNow }) {
   const display = createDisplay({ timeZone: metadata.display_timezone });
-  let query = historySelection(selection, metadata), path = [null], index = 0, cohort = null;
+  // `pending` is a page move that failed temporarily: Retry and refresh read it instead of the page left.
+  let query = historySelection(selection, metadata), path = [null], index = 0, cohort = null, pending = null;
   let active = null, generation = 0, disposed = false, valid = true, refreshing = false, failedRefresh = false;
   let state = empty();
   const notify = () => publish({ ...state, query, busy: active !== null, refreshing: active !== null && refreshing, pageNumber: index + 1,
@@ -27,7 +28,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
     generation += 1;
     if (active) { active.controller.abort(); clearTimeout(active.timer); active = null; }
   }
-  async function run(target = index, reset = false) {
+  async function run(target = pending ?? index, reset = false) {
     if (disposed || active || !valid) return;
     const current = ++generation, controller = new AbortController(), cycle = loop.begin();
     let timedOut = false, previous = reset ? null : state.page;
@@ -46,7 +47,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
         } catch (error) {
           if (disposed || current !== generation) return;
           if (!cursor || !['invalid_cursor', 'cursor_expired'].includes(error.code) || attempt) throw error;
-          target = index = 0; path = [null]; cohort = null; previous = null;
+          target = index = 0; path = [null]; cohort = null; previous = null; pending = null;
           emit({ page: null, stale: false, notice: 'The history page link expired. Reset to page one.' });
         }
       }
@@ -57,7 +58,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
       if (path[target] && (page.meta.as_of !== cohort?.as_of || page.meta.upper_id !== cohort?.upper_id)) {
         throw new ApiError('invalid_response', { requestId: page.meta.request_id });
       }
-      index = target; path = path.slice(0, index + 1);
+      index = target; pending = null; path = path.slice(0, index + 1);
       if (page.meta.has_more) path.push(page.meta.next_cursor);
       cohort = { as_of: page.meta.as_of, upper_id: page.meta.upper_id };
       state = { ...state, phase: 'ready', page, error: null, stale: false };
@@ -69,6 +70,7 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
       failedRefresh = refreshing;
       state = { ...state, phase: 'error', error: failure, page: retryable(failure) ? previous : null,
         stale: retryable(failure) && previous !== null };
+      pending = retryable(failure) && target !== index ? target : null;
       if (!retryable(failure)) { path = [null]; index = 0; cohort = null; }
     } finally {
       clearTimeout(job.timer);
@@ -79,20 +81,20 @@ export function createHistoryLoader({ api, metadata, selection, publish, paused 
     select(value) {
       query = historySelection(value, metadata);
       valid = true;
-      cancel(); loop.reset(); path = [null]; index = 0; cohort = null;
+      cancel(); loop.reset(); path = [null]; index = 0; cohort = null; pending = null;
       state = empty();
       return run(0, true);
     },
     next: () => !active && state.page?.meta.has_more ? run(index + 1, true) : undefined,
     previous: () => !active && index > 0 ? run(index - 1, true) : undefined,
-    latest() { if (!active) { path = [null]; index = 0; cohort = null; return run(0, true); } },
+    latest() { if (!active) { path = [null]; index = 0; cohort = null; pending = null; return run(0, true); } },
     setVisible: loop.setVisible,
     // A frame from the change stream asks for a refresh; any frame it delivers may change this page.
     request: frame => loop.request(frame),
     streamChanged: () => loop.streamChanged(),
     togglePolling: () => loop.togglePaused(),
     clear() {
-      cancel(); loop.reset(); path = [null]; index = 0; cohort = null; valid = false;
+      cancel(); loop.reset(); path = [null]; index = 0; cohort = null; pending = null; valid = false;
       emit(empty());
     },
     dispose() { disposed = true; cancel(); loop.dispose(); path = []; cohort = null; state = { page: null }; },
