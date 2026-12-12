@@ -28,7 +28,11 @@ SHELL_ENTRIES = {
 
 def _entry_assets(entry_key):
     root = Path(current_app.static_folder) / 'app'
-    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    try:
+        manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    except RecursionError:
+        # The decoder recurses into nested JSON: a deeply nested manifest is a bad build too.
+        raise ValueError('Invalid build manifest') from None
     if not isinstance(manifest, dict):
         raise ValueError('Invalid build manifest')
     styles, preloads, seen, checked = [], [], set(), set()
@@ -60,35 +64,50 @@ def _entry_assets(entry_key):
             raise ValueError('Invalid chunk dependencies')
         return chunk, *dependencies
 
+    # Both walks keep their own stack rather than recursing (R-10 of the 12 December review), so a long chain of
+    # chunks is a bad build like any other, not an exhausted recursion limit.
     def check(key):
         # A chunk loaded later by import(): the same type and path rules, but it is neither linked nor preloaded.
-        if name(key) in checked:
-            return
-        checked.add(key)
-        chunk, css, imports, dynamic = chunk_of(key)
-        asset(chunk['file'], SCRIPT_SUFFIXES)
-        for filename in css:
-            asset(filename, ('.css',))
-        for dependency in [*imports, *dynamic]:
-            check(dependency)
+        pending = [key]
+        while pending:
+            key = pending.pop()
+            if name(key) in checked:
+                continue
+            checked.add(key)
+            chunk, css, imports, dynamic = chunk_of(key)
+            asset(chunk['file'], SCRIPT_SUFFIXES)
+            for filename in css:
+                asset(filename, ('.css',))
+            pending.extend(reversed([*imports, *dynamic]))
 
     def visit(key):
-        if name(key) in seen:
-            return None
-        seen.add(key)
-        chunk, css, imports, dynamic = chunk_of(key)
-        script = asset(chunk['file'], SCRIPT_SUFFIXES)
-        for filename in css:
-            stylesheet = asset(filename, ('.css',))
-            if stylesheet not in styles:
-                styles.append(stylesheet)
-        for dependency in imports:
-            visit(dependency)
-        for dependency in dynamic:
-            check(dependency)
-        if key != entry_key:
+        # Depth first, in the order Vite links them: a chunk's stylesheets when it is reached, then its static
+        # imports, then its lazy chunks are checked and its own script is preloaded (the entry is the module script).
+        def enter(key):
+            seen.add(key)
+            chunk, css, imports, dynamic = chunk_of(key)
+            script = asset(chunk['file'], SCRIPT_SUFFIXES)
+            for filename in css:
+                stylesheet = asset(filename, ('.css',))
+                if stylesheet not in styles:
+                    styles.append(stylesheet)
+            stack.append((key, script, iter(imports), dynamic))
+
+        stack, done = [], object()
+        enter(name(key))
+        while True:
+            current, script, imports, dynamic = stack[-1]
+            dependency = next(imports, done)
+            if dependency is not done:
+                if name(dependency) not in seen:
+                    enter(dependency)
+                continue
+            stack.pop()
+            for lazy in dynamic:
+                check(lazy)
+            if not stack:
+                return script
             preloads.append(script)
-        return script
 
     entry = manifest[name(entry_key)]
     if not isinstance(entry, dict) or entry.get('isEntry') is not True:
@@ -96,6 +115,8 @@ def _entry_assets(entry_key):
     script = visit(entry_key)
     if not styles:
         raise ValueError('Missing build stylesheet')
+    # Each file once, and never the entry's own module script, however many chunk names lead to it.
+    preloads = [url for url in dict.fromkeys(preloads) if url != script]
     return {'script': script, 'styles': styles, 'preloads': preloads,
             'theme': asset('theme-init.js', SCRIPT_SUFFIXES), 'icon': asset('favicon.svg', ('.svg',))}
 

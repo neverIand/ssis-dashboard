@@ -348,6 +348,62 @@ class FrontendShellTests(unittest.TestCase):
         self.assertEqual(html.count('rel="modulepreload" href="/static/app/assets/shared.js"'), 1)
         self.connect.assert_not_called()
 
+    def test_links_follow_the_chunk_graph_depth_first(self):
+        # Stylesheets as each chunk is reached; preloads after a chunk's own static imports; each file once.
+        for name in ['a', 'b', 'c']:
+            (self.output / 'assets' / f'{name}.js').write_text(f'// {name}', encoding='utf-8')
+            (self.output / 'assets' / f'{name}.css').write_text(f'/* {name} */', encoding='utf-8')
+        chunk = lambda name, *imports: {'file': f'assets/{name}.js', 'css': [f'assets/{name}.css'],  # noqa: E731
+                                        'imports': list(imports)}
+        self.write_manifest(self.entries({**self.entry, 'imports': ['_a', '_b']}, _a=chunk('a', '_c'),
+                                         _b=chunk('b', '_alias', '_a'), _c=chunk('c'), _alias={'file': 'assets/c.js'}))
+        html = self.client.get('/app/').get_data(as_text=True)
+        self.assertEqual(re.findall(r'rel="stylesheet" href="/static/app/assets/([^"]+)"', html),
+                         ['main.css', 'a.css', 'c.css', 'b.css'])
+        self.assertEqual(re.findall(r'rel="modulepreload" href="/static/app/assets/([^"]+)"', html), ['c.js', 'a.js', 'b.js'])
+
+    def test_long_chunk_chains_render_or_fail_safely_without_recursion(self):
+        # R-10 of the 12 December review: 1,500 chunk names in a chain exhausted the recursive walk (a 500).
+        depth = 3000
+        (self.output / 'assets/shared.js').write_text('// shared', encoding='utf-8')
+        def chain(field, last=None, file='assets/shared.js'):
+            chunks = {f'_{index}': {'file': file, field: [f'_{index + 1}']} for index in range(depth)}
+            chunks[f'_{depth}'] = last or {'file': file}
+            return self.entries({**self.entry, field: ['_0']}, **chunks)
+        cases = [
+            ('static chain to one file', chain('imports'), 200),
+            ('static chain back to the entry', chain('imports', {'file': 'assets/shared.js',
+                                                                  'imports': ['src/entry-overview.js']}), 200),
+            ('static chain to the entry file', chain('imports', file='assets/main.js'), 200),
+            ('lazy chain', chain('dynamicImports'), 200),
+            ('static chain to a missing chunk', chain('imports', {'file': 'assets/shared.js', 'imports': ['_none']}), 503),
+            ('static chain to a missing file', chain('imports', {'file': 'assets/none.js'}), 503),
+            ('lazy chain to a missing stylesheet', chain('dynamicImports', {'file': 'assets/shared.js',
+                                                                            'css': ['assets/none.css']}), 503),
+            ('lazy chain to a bad name', chain('dynamicImports', {'file': 'assets/shared.js',
+                                                                  'dynamicImports': [None]}), 503),
+        ]
+        # JSON nested past the decoder's recursion limit is a bad build as well.
+        nested = json.dumps(self.entries(self.entry))[:-1] + ', "_deep": ' + '[' * 30000 + ']' * 30000 + '}'
+        cases.append(('deeply nested JSON', None, 503))
+        for label, manifest, status in cases:
+            with self.subTest(label):
+                if manifest is None:
+                    self.manifest_path.write_text(nested, encoding='utf-8')
+                else:
+                    self.write_manifest(manifest)
+                response = self.client.get('/app/')
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                html = response.get_data(as_text=True)
+                if status == 200:
+                    preloads = re.findall(r'rel="modulepreload" href="/static/app/assets/([^"]+)"', html)
+                    self.assertEqual(preloads, [] if 'lazy' in label or 'entry file' in label else ['shared.js'])
+                else:
+                    self.assertIn('Application unavailable', html)
+                self.assertEqual(self.client.get('/healthz').status_code, 200)
+        self.connect.assert_not_called()
+
     def test_each_shell_loads_only_its_own_entry_and_a_missing_entry_affects_only_its_shell(self):
         for name in ['overview.js', 'execution.js', 'history.js', 'shared.js']:
             (self.output / 'assets' / name).write_text(f'// {name}', encoding='utf-8')
