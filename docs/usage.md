@@ -51,7 +51,7 @@ This page explains the behaviour of the native screens at `/app/` that the scree
 
 - The timeline counts executions by **creation time**, for the selected folder, project, package and statuses across all pages. The cards stay all-status. Other covers the remaining current statuses, and edge buckets count only executions inside the range.
 - Clock changes produce 23- or 25-hour days, repeated hours with different offsets and skipped dates.
-- **Hour** is unavailable when the range is longer than `API_MAX_TIMELINE_BUCKETS` hours, and an open Hour timeline then switches to Day. A range just under that limit can still need too many buckets. The timeline then shows an error and automatic refresh of the whole Overview stops, while the list and cards stay. Choose Day, a shorter range or close the timeline.
+- **Hour** is unavailable when the range is longer than `API_MAX_TIMELINE_BUCKETS` hours, and an open Hour timeline then switches to Day. A range at or just under that limit can still need too many buckets when it does not start on the hour. The timeline then shows an error and automatic refresh of the whole Overview stops, while the list and cards stay. Choose Day, a shorter range or close the timeline.
 
 ### Refresh and automatic refresh
 
@@ -59,7 +59,7 @@ This page explains the behaviour of the native screens at `/app/` that the scree
 - **Hidden tabs.** A hidden tab starts no new refresh; one already running may finish. Coming back runs one refresh only if it is due, nothing else is running, and automatic refresh is still on. Coming back earlier changes nothing.
 - **Temporary failures.** A lost connection, a time-out or an unavailable database is retried with the backoff above.
 - **Stops.** Automatic refresh stops after denied access, an invalid response, a request the server refuses (such as the Hour timeline case above) or a server configuration or permission problem. Only the last one says the connection or permissions are not configured correctly. It resumes when you retry, change the selection, or pause and resume once the cause is fixed.
-- **Pause.** **Pause auto refresh** keeps manual Refresh available and carries across selection changes. The pause belongs to the browser history entry: reload, Back and Forward keep it, and so does the reload of a page the browser had kept in its back/forward cache. A new visit, including the **Overview** link from a detail page, starts with automatic refresh on.
+- **Pause.** **Pause auto refresh** keeps manual Refresh available and carries across selection changes. The pause belongs to the browser history entry: a reload, Back or Forward from another page, and the reload of a page the browser had kept in its back/forward cache restore the pause saved on that entry. Back and Forward between selections on the page you have open keep its current pause instead, and save it on the entry they reach. A new visit, including the **Overview** link from a detail page, starts with automatic refresh on.
 - **Back and Forward.** Back or Forward between selections within the open Overview can return to a deeper page you had reached. A page that loads again starts at page one.
 - **Previous data.** A temporary failure keeps the previous rows and counts, labelled with their update time; a changed window discards old counts.
 
