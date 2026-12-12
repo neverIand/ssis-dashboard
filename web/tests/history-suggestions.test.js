@@ -65,6 +65,44 @@ test('typing opens the first five catalog names and Load more pages five at a ti
   assert.equal(view.more.hidden, true, 'Nothing more to load');
 });
 
+test('after a denied Load more, Retry lists names again from the first and can continue', async t => {
+  // Full-review R-05: Retry used to show only the later names, as the complete catalog.
+  let deny = true;
+  const view = setup(t, { get: (resource, params) => {
+    if (params.cursor === '5' && deny) { deny = false; throw new ApiError('http', { status: 403 }); }
+    return catalogPage(resource, params, names(12));
+  } });
+  await view.type('');
+  view.more.dispatchEvent(new Event('click')); await settle();
+  assert.deepEqual([view.options(), view.more.textContent], [[], 'Retry']);
+  view.more.dispatchEvent(new Event('click')); await settle();
+  assert.deepEqual(view.options(), names(5));
+  assert.equal(view.calls.at(-1).cursor, null);
+  for (let click = 0; click < 2; click += 1) { view.more.dispatchEvent(new Event('click')); await settle(); }
+  assert.deepEqual(view.options(), names(12));
+  assert.equal(view.more.hidden, true);
+});
+
+test('after a denied Search more, Retry shows the first five matches again', async t => {
+  const sales = count => Array.from({ length: count }, (_, index) => `Sales ${String(index + 1).padStart(2, '0')}`);
+  let deny = true;
+  const view = setup(t, { get: (resource, params) => {
+    if (params.cursor === 'two' && deny) { deny = false; throw new ApiError('http', { status: 403 }); }
+    const rows = params.cursor ? sales(12).slice(10) : sales(10);
+    const page = catalogPage(resource, { ...params, cursor: null }, rows);
+    page.meta.next_cursor = params.cursor ? null : 'two'; page.meta.has_more = !params.cursor;
+    return page;
+  } });
+  await view.type('sales');
+  assert.deepEqual(view.options(), sales(5));
+  view.more.dispatchEvent(new Event('click')); await settle();
+  assert.deepEqual(view.options(), sales(10), 'already found: no request');
+  view.more.dispatchEvent(new Event('click')); await settle();
+  assert.deepEqual([view.options(), view.more.textContent], [[], 'Retry']);
+  view.more.dispatchEvent(new Event('click')); await settle();
+  assert.deepEqual(view.options(), sales(5), 'as when the search began');
+});
+
 test('a typed term scans full pages and reveals already found matches without another request', async t => {
   const all = [...names(3), ...Array.from({ length: 8 }, (_, index) => `Sales ${index + 1}`)];
   const view = setup(t, { all });

@@ -52,6 +52,8 @@ export function mountSuggestions({ api, metadata, key, controls, panel, changed,
       : failed ? errorLabel(state.error) : rows.length ? '' : loading ? 'Loading…'
       : complete ? 'No matching names.' : 'No matches yet.';
     going &&= loading;
+    // A denial clears the names and Retry reads from the first page: show the first five again, not as many as before.
+    if (failed && [401, 403].includes(state.error.status)) shown = step;
     expand(rows.length);
     setActive(Math.min(active, rows.length - 1));
   }

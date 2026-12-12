@@ -144,6 +144,46 @@ test('cursor expiry restarts at page one; access denial clears existing choices'
   fail = true; await owner.more(); assert.equal(states.at(-1).rows.length, 0);
 });
 
+test('after a denied continuation, Retry rescans from the first page; other failures continue from the cursor', async t => {
+  // Full-review R-05: the denial cleared Alpha but kept the cursor, so Retry showed Beta alone as the complete catalog.
+  for (const [failure, restart] of [[new ApiError('http', { status: 403 }), true], [new ApiError('http', { status: 401 }), true],
+    [new ApiError('http', { status: 503 }), false], [new ApiError('timeout'), false]]) {
+    const states = [], calls = []; let deny = true;
+    const owner = createCatalogSearch({ kind: 'folders', limit: 2, publish: state => states.push(state), api: { async get(kind, { params }) {
+      calls.push(params.cursor);
+      if (params.cursor === 'two' && deny) { deny = false; throw failure; }
+      return params.cursor === 'two' ? page(['Beta']) : page(['Alpha'], 'two');
+    } } }); t.after(() => owner.dispose());
+    await owner.search();
+    await owner.more();
+    assert.deepEqual([states.at(-1).phase, states.at(-1).rows.length], ['error', restart ? 0 : 1], failure.message);
+    await owner.retry();
+    if (!restart) assert.deepEqual(calls.slice(2), ['two'], 'a transient failure continues from the cursor');
+    else {
+      assert.deepEqual(calls.slice(2), [null], 'a denial rescans from the first page');
+      assert.equal(states.at(-1).complete, false);
+      await owner.more();
+    }
+    assert.deepEqual([states.at(-1).rows.map(row => row.name), states.at(-1).complete], [['Alpha', 'Beta'], true]);
+  }
+});
+
+test('a denied search term rescans its own scope and text on Retry', async t => {
+  const calls = [], states = []; let deny = true;
+  const owner = createCatalogSearch({ kind: 'projects', limit: 2, maxLimit: 2, publish: state => states.push(state),
+    api: { async get(kind, { params }) {
+      calls.push({ cursor: params.cursor, folder: params.folder });
+      if (params.cursor === 'two' && deny) { deny = false; throw new ApiError('http', { status: 403 }); }
+      return params.cursor === 'two' ? catalogPage(kind, [{ id: '2', name: 'Beta' }], 2)
+        : catalogPage(kind, [{ id: '1', name: 'Alpha' }, { id: '3', name: 'Other' }], 2, 'two');
+    } } }); t.after(() => owner.dispose());
+  await owner.search('a', 'Folder');
+  assert.equal(states.at(-1).phase, 'error');
+  await owner.retry();
+  assert.deepEqual(calls.slice(2), [{ cursor: null, folder: 'Folder' }, { cursor: 'two', folder: 'Folder' }]);
+  assert.deepEqual([states.at(-1).rows.map(row => row.name), states.at(-1).complete], [['Alpha', 'Beta'], true]);
+});
+
 test('timeouts and disposal release pending work without late publications', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pending = deferred(), states = []; let signal;

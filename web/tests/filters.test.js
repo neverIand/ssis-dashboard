@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { expectStyle, loadStylesheet } from './css-rules.js';
 import { mountFilters } from '../src/filters.js';
+import { ApiError } from '../src/api.js';
 import { deferred, envelope, metadata } from './fixtures.js';
 import { filtersDOM } from './filters-dom.js';
 import { parseSelection } from '../src/selection.js';
@@ -311,6 +312,35 @@ test('keyboard Load more follows new choices and respects focus moved during the
   more.focus(); more.click(); third.resolve(page('3', null)); await settled();
   assert.equal(more.hidden, true);
   assert.equal(dom.document.activeElement.textContent, 'Folder 3');
+});
+
+test('after a denied Load more, Retry lists the folders again from the first and can continue', async t => {
+  // Full-review R-05: Retry used to show only the later page, as the complete catalog.
+  const dom = filtersDOM(settings), cursors = [];
+  const page = (id, next) => ({ ...envelope([{ folder_id: id, name: `Folder ${id}`, description: null }]),
+    meta: { ...envelope().meta, from: null, to: null, limit: settings.limits.default_limit,
+      sort: 'name', direction: 'asc', has_more: next !== null, next_cursor: next } });
+  let deny = true;
+  const filters = mountFilters(dom.root, { metadata: settings, appBase: '/dashboard/app/', api: { async get(kind, { params }) {
+    cursors.push(params.cursor);
+    if (params.cursor === 'second' && deny) { deny = false; throw new ApiError('http', { status: 403 }); }
+    return params.cursor === 'second' ? page('2', null) : page('1', 'second');
+  } } });
+  t.after(() => filters.dispose());
+  dom.open('folder'); await settled();
+  const choices = dom.get('[data-catalog-choices="folder"]'), more = dom.get('[data-catalog-more="folder"]');
+  const retry = dom.get('[data-catalog-retry="folder"]');
+  more.focus(); more.click(); await settled();
+  assert.deepEqual([choices.children.length, retry.hidden, more.hidden], [0, false, true]);
+  assert.equal(dom.document.activeElement, retry);
+  retry.click();
+  assert.equal(dom.document.activeElement, dom.get('#folder-search'), 'Retry hides itself: focus stays visible');
+  await settled();
+  assert.deepEqual(choices.children.map(button => button.textContent), ['Folder 1']);
+  assert.equal(more.hidden, false, 'the rest of the catalog can still be loaded');
+  more.click(); await settled();
+  assert.deepEqual(choices.children.map(button => button.textContent), ['Folder 1', 'Folder 2']);
+  assert.deepEqual(cursors, [null, 'second', null, 'second']);
 });
 
 test('unchanged closes send nothing; status Done, outside pointer and keyboard focus each commit once', t => {

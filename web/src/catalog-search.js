@@ -54,7 +54,11 @@ export function createCatalogSearch({ api, kind, limit, maxLimit = limit, publis
     } catch (error) {
       if (disposed || current !== generation) return;
       failure = error instanceof ApiError ? error : new ApiError('invalid_response');
-      if (failure.status === 401 || failure.status === 403) rows = [];
+      // A denial clears the choices, and with them the position: a retry starts again from the first page, so a
+      // later page is never taken for the whole catalog. Other failures keep both, and continue from the cursor.
+      if (failure.status === 401 || failure.status === 403) {
+        rows = []; cursor = null; complete = false; seenCursors = new Set();
+      }
       emit('error');
     } finally { if (current === generation) active = null; }
   }

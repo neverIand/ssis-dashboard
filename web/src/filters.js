@@ -212,7 +212,8 @@ export function mountFilters(root, { metadata, api, appBase, onApplied = () => {
       (event.key === 'ArrowDown' ? items[index + 1] : items[index - 1] ?? search)?.focus();
     });
     listen(more, 'click', () => { void owner.more(); });
-    listen(retry, 'click', () => { void owner.retry(); });
+    // Retry hides itself while it reads: keep keyboard focus on the search box.
+    listen(retry, 'click', () => { if (document.activeElement === retry) search.focus(); void owner.retry(); });
     listen(exact, 'click', () => chooseScope(key, search.value));
     listen(all, 'click', () => chooseScope(key, null));
   }
