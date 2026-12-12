@@ -481,7 +481,10 @@ for (const appBase of ['/app/', '/ops/monitor/app/']) {
   });
 }
 
-const failedSettings = metadata();
+// Rows name their codes as the catalog does (R-08): the metadata lists every code the rows use.
+const withStatuses = () => ({ ...metadata(), execution_statuses: [...metadata().execution_statuses,
+  { code: 4, name: 'failed' }, { code: 7, name: 'succeeded' }] });
+const failedSettings = withStatuses();
 const failedItem = (id, code, packageName) => ({ execution_id: id, folder_name: 'Sales', project_name: 'Orders',
   package_name: packageName, status: { code, name: code === 4 ? 'failed' : 'succeeded' }, created_at: wireTime,
   started_at: wireTime, ended_at: wireTime, duration_seconds: 1, elapsed_seconds: null, estimate: null, warning_count: 0,
@@ -638,7 +641,7 @@ test('overview Started shows only its time on the Created date, keeping the full
   assert.equal(dom.body.children[0].children[3].firstChild.textContent, '2026-10-17 11:00:00');
 });
 
-const estimateSettings = metadata();
+const estimateSettings = withStatuses();
 // wireTime is 2026-10-17T16:00:00Z; a 25-minute typical run ends 16:25.
 const estimate = (changes = {}) => ({ method: 'mean_last_5_successful', sample_count: 5, duration_seconds: 1500,
   ended_at: '2026-10-17T16:25:00.0000000Z', ...changes });

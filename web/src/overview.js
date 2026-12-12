@@ -55,10 +55,15 @@ export function readExecutionPage(response, selection, metadata, display) {
       if (typeof row.execution_id !== 'string' || ids.has(row.execution_id)) throw new TypeError();
       formatId(row.execution_id);
       ids.add(row.execution_id);
+      // Every row is at or below the page chain's fence.
+      if (BigInt(row.execution_id) > BigInt(meta.upper_id)) throw new TypeError();
       name(row.folder_name, 128);
       name(row.project_name, 128);
       name(row.package_name, 260);
       code(row.status);
+      // The name is the code's canonical name; a code the page does not know is named unknown.
+      if (row.status.name !== (metadata.execution_statuses.find(item => item.code === row.status.code)?.name
+        ?? 'unknown')) throw new TypeError();
       wireTime(row.created_at, display, false);
       const created = timestampTicks(row.created_at);
       // Status is live: a row can leave the selected statuses while its page is being read (API contract, paging).

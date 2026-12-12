@@ -78,9 +78,17 @@ def execution_page(values, config, *, fixed_to, estimate_cache):
                     else 'api-executions-ordered-page.sql')
         page_parameters += (selection['sort'], *seek)
     rows = [] if upper is None else query(resource, page_parameters)
+    if len(rows) > selection['limit'] + 1:
+        raise ValueError('Unexpected execution page size.')
+    seen = set()
     for row in rows:
-        # Every list batch counts system LOGGING_LEVEL rows, as detail and History do. The look-ahead row is
-        # checked too, so a conflict fails the same way wherever it falls (R-07 of the 19 November review).
+        # Every row, the look-ahead too, is a distinct execution at or below the chain's fence (R-08 of the
+        # 12 December review). Every list batch counts system LOGGING_LEVEL rows, as detail and History do;
+        # a conflict fails the same way wherever it falls (R-07 of the 19 November review).
+        wire.bigint(row['execution_id'])
+        if row['execution_id'] > upper or row['execution_id'] in seen:
+            raise ValueError('Unexpected execution ID.')
+        seen.add(row['execution_id'])
         if (type(row['logging_rows']) is not int or row['logging_rows'] not in (0, 1)
                 or (row['logging_rows'] == 0 and row['logging_level'] is not None)):
             raise ValueError('Unexpected execution metadata.')

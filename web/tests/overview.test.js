@@ -88,6 +88,16 @@ test('malformed rows and mismatched cohort/order metadata fail with a safe reque
     assert.throws(() => readExecutionPage(response, selection(), settings, display), (error) =>
       error.kind === 'invalid_response' && error.requestId === requestId);
   }
+  // R-08 (12 December review): a row above the fence and a status name that is not its code's (an unknown code
+  // is named unknown) are refused; a row at the fence is accepted.
+  for (const response of [page([row({ execution_id: '10' })], { upper_id: '9' }),
+    page([row({ execution_id: '8' }), row({ execution_id: '10' })], { upper_id: '9' }),
+    page([row({ status: { code: 7, name: 'failed' } })]), page([row({ status: { code: 7, name: 'unknown' } })]),
+    page([row({ status: { code: 42, name: 'running' } })])]) {
+    assert.throws(() => readExecutionPage(response, selection(), settings, display), ApiError);
+  }
+  const fenced = page([row({ execution_id: '9' })], { upper_id: '9' });
+  assert.equal(readExecutionPage(fenced, selection(), settings, display), fenced);
   // Review N-01: status is live, so a row outside the selected statuses is a valid page, not a malformed response.
   assert.equal(readExecutionPage(page(), selection({ status: [7] }), settings, display).data.length, page().data.length);
   assert.throws(() => readExecutionPage(page(), selection({ from: '2026-10-17T00:00:00.0000002Z' }), settings, display), ApiError);
@@ -682,7 +692,7 @@ test('disposal aborts a pending refresh, clears stale state and ignores late com
   assert.equal(states.length, length);
 });
 
-const estimateSettings = metadata();
+const estimateSettings = { ...metadata(), execution_statuses: settings.execution_statuses };
 const estimateDisplay = createDisplay({ timeZone: estimateSettings.display_timezone, locale: 'en-GB' });
 // wireTime is 2026-10-17T16:00:00Z; a 25-minute typical run ends 16:25.
 const estimate = (changes = {}) => ({ method: 'mean_last_5_successful', sample_count: 5, duration_seconds: 1500,

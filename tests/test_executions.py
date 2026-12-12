@@ -362,6 +362,32 @@ class ExecutionAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 500, response.json)
         self.contract.validator('Problem').validate(response.json)
 
+    def test_rows_past_the_fence_repeated_or_extra_fail_safely(self):
+        # R-08 of the 12 December review: an adapter row above the fence, in the page or the look-ahead, a
+        # repeated look-ahead ID or a batch longer than limit + 1 is a safe 500, never a page outside the chain.
+        self.rows = [execution(i) for i in range(1, 5)]
+        fixture = self.query_fixture
+        def substitute(change):
+            return lambda resource, parameters, **settings: (
+                change(fixture(resource, parameters, **settings)) if resource == 'api-executions-page.sql'
+                else fixture(resource, parameters, **settings))
+        self.query.side_effect = substitute(lambda rows: rows)
+        self.assertEqual([row['execution_id'] for row in self.page(**WINDOW, limit='2')['data']], ['4', '3'])
+        for name, change in (('above the fence', lambda rows: [execution(5), *rows[1:]]),
+                             ('look-ahead above the fence', lambda rows: [*rows[:-1], execution(5)]),
+                             ('look-ahead repeated', lambda rows: [*rows[:-1], dict(rows[0])]),
+                             ('extra row', lambda rows: [*rows, execution(1)])):
+            for direction in ('desc', 'asc'):
+                with self.subTest(name, direction=direction):
+                    self.query.side_effect = substitute(change)
+                    with self.assertLogs(self.app.logger, level='ERROR'):
+                        response = self.get(**WINDOW, limit='2', direction=direction)
+                    self.assertEqual(response.status_code, 500, response.json)
+                    self.contract.validator('Problem').validate(response.json)
+        # A row at the fence itself is part of the chain.
+        self.query.side_effect = substitute(lambda rows: rows)
+        self.assertEqual(self.page(**WINDOW, limit='4')['meta']['upper_id'], '4')
+
     def test_cursor_expiry_does_not_slide_and_as_of_stays_fixed(self):
         first = self.page(**WINDOW, limit='1')
         self.clock.return_value = Timestamp(NOW.utc_ticks + 1799 * TICKS_PER_SECOND)
