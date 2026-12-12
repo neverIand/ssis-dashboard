@@ -155,7 +155,7 @@ function browser(t) {
       for (const listener of [...listeners]) listener();
     };
     const handle = {
-      client, stream, states, frames, environment, id,
+      client, stream, states, frames, environment, id, listeners: () => listeners.size,
       get state() { return stream.snapshot(); },
       show: () => setVisible(true),
       hide: () => setVisible(false),
@@ -260,7 +260,10 @@ test('with the flag off a tab takes no lock, opens nothing and reports off', asy
 test('without a secure context or one of the APIs each tab polls and never probes', async t => {
   const b = browser(t);
   for (const environment of [{ isSecureContext: false }, { navigator: {} }, { navigator: { locks: { request() {} } } },
-    { BroadcastChannel: undefined }, { EventSource: undefined }, { crypto: {} }, { performance: undefined }]) {
+    { BroadcastChannel: undefined }, { EventSource: undefined }, { crypto: {} }, { performance: undefined },
+    // A channel or tab ID the page is refused (full-review R-04) is the same as none.
+    { BroadcastChannel: class { constructor() { throw new DOMException('Unavailable', 'SecurityError'); } } },
+    { crypto: { randomUUID() { throw new Error('Unavailable'); } } }]) {
     const one = b.tab({ environment });
     await flush();
     assert.deepEqual(one.state, { phase: 'polling', reason: 'unsupported', stopped: true, probing: false,
@@ -269,6 +272,36 @@ test('without a secure context or one of the APIs each tab polls and never probe
   }
   await b.tick(PROBE_BACKOFF_MS.at(-1) * 3);
   assert.equal(b.sources.length + b.channels.size + b.queued() + b.heads.length, 0);
+});
+
+test('a transport that fails while joining, at start or on return, polls and leaves nothing behind', async t => {
+  // Full-review R-04: a lock request or the hello that throws at once rolls back the channel, listener and timers.
+  const b = browser(t);
+  const denied = { request() { throw new DOMException('Denied', 'SecurityError'); },
+    query: async () => ({ held: [], pending: [] }) };
+  const hidden = b.tab({ visible: false });          // only lends its channel class; it never joins
+  const mute = class extends hidden.environment.BroadcastChannel {
+    postMessage() { throw new DOMException('Unavailable', 'InvalidStateError'); } };
+  hidden.stream.dispose();
+  for (const environment of [{ navigator: { locks: denied } }, { BroadcastChannel: mute }]) {
+    const one = b.tab({ environment });
+    await flush();
+    assert.deepEqual(one.state, { phase: 'polling', reason: 'unsupported', stopped: true, probing: false,
+      nextProbeAt: null, covered: false, leader: false });
+    assert.equal(one.listeners(), 0);
+  }
+  await b.tick(PROBE_BACKOFF_MS.at(-1) * 3);
+  assert.equal(b.sources.length + b.channels.size + b.queued(), 0);
+
+  const later = b.tab({ visible: false });
+  await flush();
+  later.environment.navigator.locks = denied;
+  later.show();
+  await flush();
+  assert.equal(later.state.reason, 'unsupported');
+  assert.equal(later.listeners(), 0);
+  await b.tick(PROBE_BACKOFF_MS.at(-1) * 3);
+  assert.equal(b.sources.length + b.channels.size + b.queued(), 0);
 });
 
 test('a single tab leads, opens one stream and reports refresh requests with a token', async t => {
@@ -1055,6 +1088,23 @@ test('a refused term lock lets the group lock go; the tab polls and asks again a
   third.hide();
   await flush();
   assert.equal(candidate.state.leader, true);
+});
+
+test('a lock request that throws at once on the timed retry falls back to polling and leaves nothing behind', async t => {
+  const b = browser(t);
+  const hidden = b.tab({ visible: false });
+  const { locks } = hidden.environment.navigator;
+  const request = locks.request.bind(locks);
+  locks.request = (lock, ...rest) => (lock.startsWith(`${GROUP} leader `)
+    ? Promise.reject(new DOMException('Refused.', 'SecurityError')) : request(lock, ...rest));
+  hidden.show();
+  await flush();
+  assert.equal(b.errors.length, 1, 'its term was refused; a retry is due');
+  locks.request = () => { throw new DOMException('Denied', 'SecurityError'); };
+  await b.tick(PROBE_BACKOFF_MS[0]);
+  assert.equal(hidden.state.reason, 'unsupported');
+  assert.equal(hidden.listeners(), 0);
+  assert.equal(b.sources.length + b.channels.size + b.queued(), 0);
 });
 
 test('a refused takeover keeps the reason of the fallback it inherited, a stop included', async t => {

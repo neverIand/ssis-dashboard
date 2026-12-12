@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import test from 'node:test';
 
 import { mountHistoryScreen } from '../src/history-screen.js';
@@ -590,6 +591,43 @@ test('a History mount that fails after its listeners leaves none of them behind'
   assert.equal(dom.root.dataset.startup, 'error');
   assert.deepEqual(dom.listeners(), [], 'the failure path cleans up as unmounting does');
   assert.equal(live.sources.length + live.held.size, 0);
+});
+
+test('a page refused a change channel or tab ID polls History; a mount that fails leaves nothing behind on retry', async t => {
+  // Full-review R-04. Listeners on the scope fields come from the clear buttons and suggestions mounted first.
+  const streaming = { ...metadata, capabilities: { ...metadata.capabilities, change_stream: true } };
+  const fields = dom => ['folder', 'project', 'package'].reduce((sum, key) =>
+    sum + ['input', 'keydown', 'focus', 'blur'].reduce((count, type) => count + getEventListeners(dom.inputs[key], type).length, 0), 0);
+  for (const refuse of [
+    window => { window.BroadcastChannel = class { constructor() { throw new DOMException('Unavailable', 'SecurityError'); } }; },
+    window => { window.crypto = { randomUUID() { throw new Error('Unavailable'); } }; }]) {
+    const refused = screen(t, scoped, { meta: streaming, before: page => {
+      streamEnvironment(page.window, page.document);
+      refuse(page.window);
+    } });
+    await settle();
+    assert.equal(refused.root.dataset.startup, 'ready');
+    assert.equal(refused.history().length, 1, 'History reads once, polling');
+    assert.ok(fields(refused) > 0);
+    refused.mounted.dispose();
+    assert.deepEqual([refused.listeners(), fields(refused)], [[], 0]);
+  }
+
+  // The folder's suggestions mount before the project's panel is found missing.
+  const broken = screen(t, scoped, { meta: streaming, before: page => {
+    streamEnvironment(page.window, page.document);
+    const query = page.root.querySelector;
+    page.root.querySelector = selector => selector === '[data-history-suggestions="project"]' ? null : query(selector);
+  } });
+  await settle();
+  assert.equal(broken.root.dataset.startup, 'error');
+  assert.deepEqual([broken.history().length, broken.listeners(), fields(broken)], [0, [], 0]);
+  broken.click('retry');
+  await settle();
+  assert.equal(broken.root.dataset.startup, 'error');
+  assert.deepEqual([broken.history().length, broken.listeners(), fields(broken)], [0, [], 0], 'a retry adds none');
+  broken.mounted.dispose();
+  assert.deepEqual([broken.listeners(), fields(broken)], [[], 0]);
 });
 
 for (const [status, rule] of [[503, /Refresh failed; retry scheduled$/], [403, /Auto refresh stopped; use Refresh$/]]) {

@@ -60,14 +60,14 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
   environment = globalThis, handshakeMs = HANDSHAKE_MS, backoffMs = PROBE_BACKOFF_MS }) {
   const { document, navigator, performance } = environment;
   const url = new URL('changes', new URL(apiBase, environment.location.origin));
-  const supported = environment.isSecureContext === true && typeof navigator?.locks?.request === 'function'
+  let supported = environment.isSecureContext === true && typeof navigator?.locks?.request === 'function'
     && typeof navigator.locks.query === 'function' && typeof environment.BroadcastChannel === 'function'
     && typeof environment.EventSource === 'function' && typeof environment.crypto?.randomUUID === 'function'
     && typeof performance?.now === 'function';
   const clock = () => performance.now();   // deadlines in this page; relayed times are wall-clock times
   const name = `ssis-dashboard changes v${PROTOCOL} ${url.pathname}`;
   const mark = term => `${name} leader ${term}`;
-  const tab = supported ? environment.crypto.randomUUID() : '';
+  let tab = '';
   let disposed = false, visible = document.visibilityState === 'visible';
   let channel = null, request = null, claiming = null, leading = null, terms = 0, retry = null;
   let inbox = Promise.resolve();
@@ -384,7 +384,11 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     if (disposed || !visible) return;
     retry = setTimeout(() => {
       retry = null;
-      seek();
+      try {
+        seek();
+      } catch {
+        fallBack();                          // a lock request that throws at once, as at start
+      }
     }, backoffMs[0]);
   }
 
@@ -453,8 +457,13 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     visible = next;
     generation += 1;
     if (visible) {
-      startWaiting();
-      join();
+      try {
+        startWaiting();
+        join();
+      } catch {
+        fallBack();
+        return;
+      }
     } else {
       heard = false;
       syncedEpoch = coveredEpoch = null;
@@ -469,13 +478,43 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     report();
   }
 
+  // Releases every transport resource: listeners, timers, lock requests, a term and the channel. Runs once: from
+  // dispose() or fallBack(), each of which sets `disposed`.
+  function shutdown() {
+    if (!channel) return;
+    document.removeEventListener('visibilitychange', onVisibility);
+    stopWaiting();
+    clearTimeout(retry);
+    retry = null;
+    request?.abort();
+    request = null;
+    claiming?.();
+    if (leading) resign();
+    syncedEpoch = coveredEpoch = null;
+    channel.close();
+  }
+
+  // A page refused any part of the transport (a policy or sandbox, a throwing API) polls, as without the API. Nothing
+  // it started is left behind, and later callbacks see it as disposed.
+  function fallBack() {
+    shutdown();
+    supported = false;
+    disposed = true;
+    report();
+  }
+
   if (enabled && supported) {
-    channel = new environment.BroadcastChannel(name);
-    channel.addEventListener('message', receive);
-    document.addEventListener('visibilitychange', onVisibility);
-    if (visible) {
-      startWaiting();
-      join();
+    try {
+      tab = environment.crypto.randomUUID();
+      channel = new environment.BroadcastChannel(name);
+      channel.addEventListener('message', receive);
+      document.addEventListener('visibilitychange', onVisibility);
+      if (visible) {
+        startWaiting();
+        join();
+      }
+    } catch {
+      fallBack();
     }
   }
   report();
@@ -494,18 +533,7 @@ export function createChangeStream({ apiBase, enabled, publish = () => {}, deliv
     dispose() {
       if (disposed) return;
       disposed = true;
-      if (channel) {
-        document.removeEventListener('visibilitychange', onVisibility);
-        stopWaiting();
-        clearTimeout(retry);
-        retry = null;
-        request?.abort();
-        request = null;
-        claiming?.();
-        if (leading) resign();
-        syncedEpoch = coveredEpoch = null;
-        channel.close();
-      }
+      shutdown();
       report();
     },
   };
