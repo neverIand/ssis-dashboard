@@ -1,12 +1,14 @@
-# C1-C7b: fourteen GET operations and prior-success history estimates implemented.
+# C1-C7b, G02 and F2: sixteen GET operations and prior-success history estimates; P5.3: the optional development stream.
 openapi: 3.1.1
 jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
 info:
   title: ssis-dashboard read-only API
   version: 1.0.0-draft.1
-  description: Stage C DRAFT. C1-C7b implement fifteen GET operations and prior-success history estimates. API_CONTRACT.md defines local access, semantic
-    validation, cursor and cross-field rules. GET /api/v1/changes is a development-server stream (P5.3); no
-    production/shared authentication or production stream is claimed.
+  description: Stage C DRAFT. Sixteen GET operations are implemented (C1-C7b, the G02 server label and the F2 package
+    list), with prior-success history estimates. API_CONTRACT.md defines local access, semantic validation, cursor
+    and cross-field rules. A seventeenth, GET /api/v1/changes (P5.3), is served only by the development entry point
+    with LIVE_UPDATES_ENABLED (x-delivery development); no production/shared authentication or production stream is
+    claimed.
   license: {name: Apache-2.0, identifier: Apache-2.0}
 servers:
 - {url: /, description: Local application root. A future URL-prefix deployment must publish its actual application
@@ -512,8 +514,9 @@ paths:
         gets 403, and any query parameter gets 400. HEAD and OPTIONS take no stream slot and read nothing from the
         detector. Every error comes before any frame. A 200 stream is UTF-8, notification-only and never carries execution data; clients refetch
         through the other operations. API_CONTRACT.md (Change stream) defines the frames, their order and the end of
-        a stream; x-events gives each frame's data schema. The loopback prototype serves it; P5.3c completes it.
-      x-implementation-status: planned
+        a stream; x-events gives each frame's data schema.
+      x-implementation-status: implemented
+      x-delivery: development
       x-milestone: P5.3
       parameters:
       - name: Last-Event-ID
@@ -614,27 +617,27 @@ paths:
         '504': {$ref: '#/components/responses/DatabaseTimeout'}
 components:
   schemas:
-    Id: {type: string, maxLength: 19, pattern: '^([1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$',
+    Id: {type: string, maxLength: 19, pattern: '^([1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)(?![\s\S])',
       description: Positive SQL BIGINT decimal string; numeric value <= 9223372036854775807. Never a floating-point
         number.}
-    Lsn: {type: string, maxLength: 19, pattern: '^(0|([1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807))$',
+    Lsn: {type: string, maxLength: 19, pattern: '^(0|([1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807))(?![\s\S])',
       description: 'Nonnegative SQL BIGINT decimal string, <= 9223372036854775807; not a sequential counter.'}
-    UtcTimestamp: {type: string, minLength: 28, maxLength: 28, format: date-time, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9]\.[0-9]{7}Z$',
+    UtcTimestamp: {type: string, minLength: 28, maxLength: 28, format: date-time, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9]\.[0-9]{7}Z(?![\s\S])',
       description: 'Canonical UTC RFC 3339 with exactly seven fractional digits (SQL''s 100 ns precision).'}
     InputTimestamp:
       type: string
       maxLength: 33
       format: date-time
-      pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]{1,7})?(Z|[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))$
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]{1,7})?(Z|[+\-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))(?![\s\S])'
       description: Valid offset-aware instant, offset at most +/-14:00; uppercase T/Z, no unknown -00:00 offset
         or leap seconds. Semantic date/range checks also apply.
-      not: {pattern: '-00:00$'}
-    RequestId: {type: string, maxLength: 32, pattern: '^[0-9a-f]{32}$'}
+      not: {pattern: '-00:00(?![\s\S])'}
+    RequestId: {type: string, maxLength: 32, pattern: '^[0-9a-f]{32}(?![\s\S])'}
     Name128: {type: string, maxLength: 128, minLength: 1, x-sql-max-utf16-units: 128}
     PackageName: {type: string, maxLength: 260, minLength: 1, x-sql-max-utf16-units: 260}
     Path: {type: string, maxLength: 16384, description: 'Original catalog path, never interpreted as a filesystem
         or URL path.'}
-    Cursor: {type: string, maxLength: 8192, minLength: 1, pattern: '^[A-Za-z0-9_.-]+$', description: Opaque authenticated
+    Cursor: {type: string, maxLength: 8192, minLength: 1, pattern: '^[A-Za-z0-9_.\-]+(?![\s\S])', description: Opaque authenticated
         paging token; 30-minute non-sliding lifetime. Never authorization.}
     StatusSelection:
       type: array
@@ -658,7 +661,7 @@ components:
       additionalProperties: false
       required: [code, name]
       properties:
-        code: {type: integer}
+        code: {type: integer, minimum: -2147483648, maximum: 2147483647}
         name:
           type: string
           enum: [none, basic, performance, verbose, runtime-lineage, custom, unknown]
@@ -2390,10 +2393,10 @@ components:
         position (generation:sequence) taken before the response's SQL ran, so the data reflects every change the
         detector reported up to a change-stream frame whose id is at or before it in the same generation. A window
         whose end the client fixed before the request can still exclude what such a frame reports.
-      schema: {type: string, pattern: '^[0-9a-f]{16}:[0-9]{1,18}$'}
+      schema: {type: string, pattern: '^[0-9a-f]{16}:[0-9]{1,18}(?![\s\S])'}
     RetryAfter:
       description: Seconds before a non-browser client retries; EventSource cannot read it.
-      schema: {type: string, pattern: '^[0-9]{1,4}$'}
+      schema: {type: string, pattern: '^[0-9]{1,4}(?![\s\S])'}
   responses:
     BadRequest:
       description: Bad Request. Fixed safe detail; no rejected values or diagnostics.

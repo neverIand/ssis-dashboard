@@ -1,6 +1,6 @@
 # Read-only API contract
 
-All 14 Stage C GET operations, the separate G02 operational server-label GET and the package list for History suggestions (F2) are implemented (16 operations in the current inventory). [OpenAPI](openapi.yaml) is the field/schema/example reference (`1.0.0-draft.1`); this document defines semantic rules and local access policy. [Acceptance](ACCEPTANCE.md) records evidence; [progress](PROGRESS.md) records unfinished gates. The production stream belongs to phase 5.
+All 14 Stage C GET operations, the separate G02 operational server-label GET and the package list for History suggestions (F2) are implemented: 16 ordinary GET operations. A 17th, the [change stream](#change-stream) (P5.3), is optional and served only by the development entry point; OpenAPI marks it `x-delivery: development`. [OpenAPI](openapi.yaml) is the field/schema/example reference (`1.0.0-draft.1`); this document defines semantic rules and local access policy. [Acceptance](ACCEPTANCE.md) records evidence; [progress](PROGRESS.md) records unfinished gates. The production stream belongs to phase 5.
 
 ## Transport and local access
 
@@ -143,7 +143,7 @@ Contract/schema tests run with `python -m unittest discover -s tests -v` after i
 
 ## Change stream
 
-`GET /api/v1/changes` sends change notifications as Server-Sent Events on the development server ([the stream design](ARCHITECTURE.md#live-updates), Phase 5). The loopback prototype serves it, and P5.3c completes the parts marked below. `/meta` reports `capabilities.change_stream` true only where this process serves it: the development entry point `runserver.py` with `LIVE_UPDATES_ENABLED`. Otherwise, and always under `dashboard/wsgi.py`, the path is an ordinary 404, and clients poll and never open or probe a stream.
+`GET /api/v1/changes` sends change notifications as Server-Sent Events on the development server ([the stream design](ARCHITECTURE.md#live-updates), Phase 5). `/meta` reports `capabilities.change_stream` true only where this process serves it: the development entry point `runserver.py` with `LIVE_UPDATES_ENABLED`. Otherwise, and always under `dashboard/wsgi.py`, the path is an ordinary 404, and clients poll and never open or probe a stream.
 
 **Admission and errors.** As on every route, a Host outside `TRUSTED_HOSTS` gets 400 before routing. Methods other than GET, HEAD and OPTIONS get 405 with `Allow`. For those three, in this order:
 - a peer other than 127.0.0.1 or ::1 gets 404;

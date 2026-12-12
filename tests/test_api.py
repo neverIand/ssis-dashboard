@@ -119,15 +119,26 @@ class APIHTTPTests(unittest.TestCase):
         self.assertEqual([row['code'] for row in data['execution_statuses']], list(range(1, 10)))
         self.connect.assert_not_called()
 
-    def test_openapi_implementation_labels_match_production_routes(self):
-        app = create_app({'LOG_LEVEL': 'ERROR'})
-        routes = {
-            re.sub(r'<[^>]+>', '{id}', rule.rule) for rule in app.url_map.iter_rules()
-            if 'GET' in rule.methods and (rule.rule.startswith('/api/v1/') or rule.rule in ('/healthz', '/readyz'))
-        }
-        implemented = {path for path, item in self.contract.spec['paths'].items()
-                       if item['get']['x-implementation-status'] == 'implemented'}
-        self.assertEqual(routes, implemented)
+    def test_openapi_implementation_labels_match_production_and_development_routes(self):
+        # Sixteen ordinary GETs everywhere; the development stream only where enable_stream() ran (R-12 of the
+        # 12 December review): never under the WSGI entry point, nor with the flag off.
+        from dashboard.stream import enable_stream
+        def routes(app):
+            return {re.sub(r'<[^>]+>', '{id}', rule.rule) for rule in app.url_map.iter_rules()
+                    if 'GET' in rule.methods and (rule.rule.startswith('/api/v1/') or rule.rule in ('/healthz', '/readyz'))}
+        paths = self.contract.spec['paths']
+        self.assertEqual({item['get']['x-implementation-status'] for item in paths.values()}, {'implemented'})
+        ordinary = {path for path, item in paths.items() if 'x-delivery' not in item['get']}
+        development = {path for path, item in paths.items() if item['get'].get('x-delivery') == 'development'}
+        self.assertEqual((len(ordinary), development), (16, {'/api/v1/changes'}))
+        self.assertEqual(routes(create_app({'LOG_LEVEL': 'ERROR'})), ordinary)
+        for enabled in (False, True):
+            with self.subTest(live_updates=enabled):
+                app = create_app({'LOG_LEVEL': 'ERROR', 'LIVE_UPDATES_ENABLED': enabled})
+                self.assertEqual(routes(app), ordinary, 'the WSGI entry point never calls enable_stream()')
+                self.assertEqual(enable_stream(app), enabled)
+                self.assertEqual(routes(app), ordinary | (development if enabled else set()))
+                self.assertEqual('change_stream' in app.extensions, enabled)
         self.connect.assert_not_called()
 
     def test_readiness_is_one_bounded_query_with_closed_resources_and_timing(self):

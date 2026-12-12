@@ -3,6 +3,8 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 import yaml
@@ -86,7 +88,8 @@ class APIContractTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(set(item), {'get'})
                 operation = item['get']
-                self.assertIn(operation['x-implementation-status'], {'planned', 'implemented'})
+                self.assertEqual(operation['x-implementation-status'], 'implemented')
+                self.assertEqual(operation.get('x-delivery'), 'development' if path == STREAM else None)
                 self.assertTrue(operation['x-milestone'].startswith('C') or
                                 (path, operation['x-milestone']) in {('/api/v1/server', 'G02'), ('/api/v1/packages', 'F2'),
                                                                      (STREAM, 'P5.3')})
@@ -96,6 +99,66 @@ class APIContractTests(unittest.TestCase):
                 keys = [(p['in'], p['name']) for p in parameters]
                 self.assertEqual(len(keys), len(set(keys)))
         self.assertEqual(len(operations), len(set(operations)))
+
+    def test_every_pattern_ends_at_the_string_end_and_compiles_as_ecmascript(self):
+        # Python's $ also matches before a final line feed, so '1\n' passed as an Id (R-09 of the 12 December
+        # review). (?![\s\S]) means the end of the string in both ECMAScript and Python.
+        patterns = []
+        def walk(node):
+            if isinstance(node, dict):
+                if isinstance(node.get('pattern'), str):
+                    patterns.append(node['pattern'])
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+        walk(self.spec)
+        self.assertGreaterEqual(len(patterns), 10)
+        for pattern in patterns:
+            with self.subTest(pattern=pattern[:40]):
+                self.assertFalse(pattern.endswith('$'))
+                if pattern.startswith('^'):
+                    self.assertTrue(pattern.endswith(r'(?![\s\S])'))
+        # OpenAPI patterns are ECMAScript: each compiles with the u and the stricter v flag (a literal hyphen in a
+        # character class needs escaping under v).
+        node = shutil.which('node')
+        if node is None:
+            self.skipTest('Node.js is not installed')
+        # A Node without the v flag (before 20) checks u only.
+        script = ("const flags = ['u', 'v'].filter(flag => { try { new RegExp('', flag); return true; } catch { return false; } });"
+                  "const failed = JSON.parse(require('fs').readFileSync(0, 'utf8')).flatMap(p => flags"
+                  ".flatMap(flag => { try { new RegExp(p, flag); return []; } catch { return [[flag, p]]; } }));"
+                  "process.stdout.write(JSON.stringify(failed));")
+        result = subprocess.run([node, '-e', script], input=json.dumps(patterns), capture_output=True, text=True,
+                                encoding='utf-8', check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), [])
+
+    def test_lexical_schemas_reject_line_breaks_and_codes_outside_sql_int(self):
+        headers = self.spec['components']['headers']
+        def check(name, values, valid):
+            schema = (Draft202012Validator(headers[name[7:]]['schema'], format_checker=FormatChecker())
+                      if name.startswith('header ') else self.validator(name))
+            for value in values:
+                with self.subTest(schema=name, value=value):
+                    self.assertEqual(schema.is_valid(value), valid)
+        utc = '2026-10-17T16:00:00.0000000Z'
+        level = lambda code, name='unknown': {'code': code, 'name': name}  # noqa: E731
+        for name, valid, invalid in (
+                ('Id', ['1', '9223372036854775807'], ['1\n', '0', '01', '9223372036854775808', '1\r']),
+                ('Lsn', ['0', '9223372036854775807'], ['0\n', '-1', '9223372036854775808']),
+                ('Cursor', ['a', 'A-z_0.9'], ['a\n', '', 'a b']),
+                ('UtcTimestamp', [utc], [utc + '\n', utc[:-1] + '\n']),
+                ('InputTimestamp', ['2026-10-17T16:00:00Z', '2026-10-17T16:00:00.1234567+14:00'],
+                 ['2026-10-17T16:00:00Z\n', '2026-10-17T16:00:00-00:00', '2026-10-17T16:00:00+14:01']),
+                ('RequestId', ['0' * 32], ['0' * 31 + '\n', '0' * 32 + '\n']),
+                ('ChangeCursor', ['0123456789abcdef:0'], ['0123456789abcdef:0\n']),
+                ('header ChangeCursor', ['0123456789abcdef:0'], ['0123456789abcdef:0\n']),
+                ('header RetryAfter', ['0', '9999'], ['1\n', '10000']),
+                ('LoggingLevel', [level(-2147483648), level(2147483647), level(0, 'none'), level(42)],
+                 [level(2147483648), level(-2147483649), level(1.5)])):
+            check(name, valid, True)
+            check(name, invalid, False)
 
     def test_values_has_an_optional_parameter_scope_without_an_all_token(self):
         operation = self.spec['paths']['/api/v1/executions/{id}/values']['get']
