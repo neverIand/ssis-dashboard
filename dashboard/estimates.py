@@ -3,11 +3,12 @@
 A started, unfinished execution's sample (its identity's five latest successes that ended by its start) gains
 no new runs, but retention or a permission change can still remove, hide or reveal earlier successes. An
 estimate, including "no sample", is therefore cached by execution ID and start time and may lag such a change
-by up to API_ESTIMATE_CACHE_SECONDS. The cache belongs to one application, whose configured SQL identity and
+by up to API_ESTIMATE_CACHE_SECONDS, counted from when the read that cached it began. The cache belongs to one application, whose configured SQL identity and
 policy define the scope for every browser user; no browser identity participates.
 """
 
 from collections import OrderedDict
+from itertools import count
 from decimal import Decimal
 from threading import Lock
 from time import monotonic
@@ -22,27 +23,41 @@ _MISSING = object()
 
 
 class EstimateCache:
-    """Thread-safe LRU with a fixed lifetime; values are serialized estimates or None (no sample)."""
+    """Thread-safe LRU with a fixed lifetime; values are serialized estimates or None (no sample).
+    A reader takes `stamp()` before its query and passes it to `put()`: the value then expires a lifetime after
+    the read began and, while that entry is cached, never replaces a value from a read stamped later (stamps are
+    ordered by a counter, as reads can share a clock reading). No lock is held during the query."""
 
     def __init__(self, seconds, entries=MAX_ENTRIES, clock=monotonic):
         self.seconds, self.entries, self.clock = seconds, entries, clock
-        self._items, self._lock = OrderedDict(), Lock()
+        self._items, self._lock, self._order = OrderedDict(), Lock(), count()
 
     def get(self, key):
         with self._lock:
             item = self._items.get(key, _MISSING)
             if item is _MISSING:
                 return _MISSING
-            expires, value = item
+            expires, _, value = item
             if expires <= self.clock():
                 del self._items[key]
                 return _MISSING
             self._items.move_to_end(key)
             return value
 
-    def put(self, key, value):
+    def stamp(self):
         with self._lock:
-            self._items[key] = (self.clock() + self.seconds, value)
+            return self.clock(), next(self._order)
+
+    def put(self, key, value, stamp):
+        started, order = stamp
+        expires = started + self.seconds
+        with self._lock:
+            if expires <= self.clock():
+                return  # a read slower than the lifetime: its value is already too old to serve
+            current = self._items.get(key)
+            if current is not None and current[1] > order:
+                return  # a read stamped later has stored its value
+            self._items[key] = (expires, order, value)
             self._items.move_to_end(key)
             while len(self._items) > self.entries:
                 self._items.popitem(last=False)
@@ -108,13 +123,14 @@ def detail_estimate(item, query, config, cache):
     cached = cache.get(key)
     if cached is not _MISSING:
         return cached
+    started = cache.stamp()
     row = query('api-execution-estimate.sql', int(item['execution_id']))
     if not row:
         return _MISSING  # the caller maps a vanished execution to 404
     if wire.bigint(row['execution_id']) != item['execution_id']:
         raise ValueError('Unexpected execution estimate row.')
     value = _checked(row, item['started_at'])
-    cache.put(key, value)
+    cache.put(key, value, started)
     return value
 
 
@@ -132,7 +148,7 @@ def page_estimates(items, query, config, cache):
         else:
             found[identifier] = cached
     if missing:
-        requested, read = {str(i) for i in missing}, set()
+        requested, read, started = {str(i) for i in missing}, set(), cache.stamp()
         for row in query('api-executions-estimates.sql', (tracked_xml(sorted(missing)),)):
             identifier = wire.bigint(row['execution_id'])
             if identifier not in requested or identifier in read:
@@ -140,7 +156,7 @@ def page_estimates(items, query, config, cache):
             read.add(identifier)
             found[identifier] = _checked(row, active[identifier])
         for identifier in read:
-            cache.put((identifier, active[identifier]), found[identifier])
+            cache.put((identifier, active[identifier]), found[identifier], started)
     return found
 
 
