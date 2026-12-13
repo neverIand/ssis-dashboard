@@ -13,6 +13,14 @@ an independent Python pairing, including distant, ambiguous, time-reversed and
 unidentified neighbors. `test_history_queries.py` pages the package-history SQL in several
 status scopes and both directions and compares every estimate with the five
 latest prior visible successes, including ties on the sampling floor.
+`test_history_parity.py` runs the exact and pattern History statements, and each one's fence and page, over one
+catalog of boundary fixtures (letter-case spellings and trailing spaces in one field at a time, LIKE metacharacters
+and `~` with one-field lookalikes, the longest exact names and 512-unit patterns, wide Unicode, every status in every
+bind position, tied end times at the sampling cutoff, IDs above the `int` range, timestamps down to one tick, ignored event and logging rows) and compares whole rows: each
+fence equals the highest ID its page selects (the exact form's IDs equal plain `=` over the fixture) and keeps a later matching run out of both directions; a literal pattern
+returns the exact rows except names with other trailing spaces; projected source columns equal the fixture's; every wildcard row equals the exact form's row for the
+same execution, estimate included, and wildcard IDs, walked both ways at their fence, match a plain LIKE over the
+fixture.
 `test_navigation_queries.py` pages the package-list SQL (History suggestions) in both sorts and directions at
 several page sizes and compares each chain with an independent query under the catalog collation, including
 case and trailing-space ties, wide names, same-named projects in other folders and the ID fence.
