@@ -24,6 +24,9 @@ Thumbs.db
 
 # Local configuration (see docs/installation.md); never commit it.
 /config.cfg
+# Environment files runserver.py reads through python-dotenv; local and private only.
+.env
+.flaskenv
 
 # Local environments, downloaded wheels, and reusable work files
 .venv/

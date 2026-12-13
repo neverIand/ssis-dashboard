@@ -664,7 +664,13 @@ class RunserverTests(unittest.TestCase):
         self.assertEqual((run['debug'], run['use_reloader'], exits), (True, True, []))
 
     def test_the_reloader_child_or_a_plain_run_starts_exactly_one(self):
-        started, run, exits = self.serve({'FLASK_DEBUG': '1', 'WERKZEUG_RUN_MAIN': 'true'})
+        import socket
+        listener = socket.socket()  # the reloader child serves the socket its watcher bound
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        started, run, exits = self.serve({'FLASK_DEBUG': '1', 'WERKZEUG_RUN_MAIN': 'true',
+                                          'WERKZEUG_SERVER_FD': str(listener.fileno())})
         self.assertIsNotNone(started)
         self.assertEqual(len(exits), 1)
         started, run, _ = self.serve({}, app_debug=False)

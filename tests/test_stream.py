@@ -1,5 +1,6 @@
 """P5.2 change-stream prototype: admission, frame table, slots and lifetime, without a database."""
 import json
+import socket
 import time
 import unittest
 from unittest import mock
@@ -271,7 +272,11 @@ class EndpointTests(unittest.TestCase):
                 if d is not None:
                     d._read_seed, d._read_poll = Fake().read_seed, Fake().read_poll
                 calls = []
-                detector = runserver.serve(app, env={'WERKZEUG_RUN_MAIN': 'true'},
+                listener = socket.socket()  # the reloader child serves the socket its watcher bound
+                self.addCleanup(listener.close)
+                listener.bind(('127.0.0.1', 0))
+                listener.listen()
+                detector = runserver.serve(app, env={'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': str(listener.fileno())},
                                            run=lambda *a, **k: calls.append(k), register_exit=lambda f: None)
                 if detector is not None:
                     self.assertTrue(detector.stop(timeout=5))
@@ -281,11 +286,149 @@ class EndpointTests(unittest.TestCase):
         import runserver
         app = create_app({})
         for env, address in (({}, ('127.0.0.1', 5000)), ({'SERVER_PORT': '5050'}, ('127.0.0.1', 5050)),
-                             ({'SERVER_HOST': 'localhost', 'SERVER_PORT': 'x'}, ('localhost', 5000))):
+                             ({'SERVER_HOST': '127.0.0.1', 'SERVER_PORT': 'x'}, ('127.0.0.1', 5000))):
             with self.subTest(env=env):
                 calls = []
                 runserver.serve(app, env=env, run=lambda *a, **k: calls.append(a), register_exit=lambda f: None)
                 self.assertEqual(calls[0], address)
+
+    def test_runserver_refuses_a_non_loopback_address_before_anything_starts(self):
+        # R-11 of the 12 December review: SERVER_HOST (from the environment, .env or .flaskenv) reached app.run
+        # unchanged, so a wildcard or another interface exposed the unauthenticated development server.
+        import runserver
+        for host in ('0.0.0.0', '::', '', '192.0.2.1', '10.1.2.3', '::ffff:192.0.2.1'):
+            with self.subTest(host=host), mock.patch.object(runserver, 'start_for_process') as start, \
+                    mock.patch.object(runserver, 'enable_stream') as enable:
+                calls = []
+                with self.assertRaises(SystemExit) as raised:
+                    runserver.serve(create_app({'LIVE_UPDATES_ENABLED': True}), env={'SERVER_HOST': host},
+                                    run=lambda *a, **k: calls.append(a), register_exit=lambda f: None)
+                self.assertIn('not a loopback address', str(raised.exception.code))
+                self.assertEqual((calls, start.call_count, enable.call_count), ([], 0, 0))
+        # A name passes only when every address it resolves to is loopback; the port is passed through.
+        def resolver(*answers, error=None):
+            def resolve(host, port, type):
+                if error:
+                    raise error
+                return [(None, type, 0, '', (address, port) if '.' in address else (address, port, 0, scope))
+                        for address, scope in (answer if isinstance(answer, tuple) else (answer, 0)
+                                               for answer in answers)]
+            return resolve
+        # The numeric address checked is returned for binding: IPv4 first, as Werkzeug prefers, and a mapped
+        # loopback as its IPv4 address; an IPv6-only name binds IPv6.
+        for answers, error, bound in ((['127.0.0.1', '::1'], None, '127.0.0.1'), (['::1', '127.0.0.1'], None, '127.0.0.1'),
+                                      (['127.8.9.10'], None, '127.8.9.10'), (['::1'], None, '::1'),
+                                      (['::1%1'], None, '::1%1'), ([('::1', 1)], None, '::1%1'),
+                                      (['::ffff:127.0.0.1'], None, '127.0.0.1'), ([('fe80::1', 3)], None, None),
+                                      (['127.0.0.1', '192.0.2.1'], None, None), (['fe80::1%3'], None, None),
+                                      (['::ffff:192.0.2.1'], None, None), ([], None, None),
+                                      ([], OSError('no such name'), None), ([], UnicodeError('label'), None)):
+            with self.subTest(answers=answers, error=error):
+                if bound:
+                    self.assertEqual(runserver.loopback_host('dev.test', 5050, resolver(*answers, error=error)), bound)
+                else:
+                    with self.assertRaises(SystemExit):
+                        runserver.loopback_host('dev.test', 5050, resolver(*answers, error=error))
+
+    def test_runserver_binds_the_address_it_checked_and_checks_an_inherited_socket(self):
+        import runserver
+        app = create_app({})
+        # The name is resolved once, by the check; Werkzeug gets the numeric loopback, so a second lookup
+        # that answered differently cannot move the listener.
+        answers = iter([[(socket.AF_INET6, socket.SOCK_STREAM, 0, '', ('::1', 5050, 0, 0))],
+                        [(socket.AF_INET, socket.SOCK_STREAM, 0, '', ('192.0.2.1', 5050))]])
+        calls = []
+        with mock.patch.object(runserver.socket, 'getaddrinfo', side_effect=lambda *a, **k: next(answers)) as lookup:
+            runserver.serve(app, env={'SERVER_HOST': 'dev.test', 'SERVER_PORT': '5050'},
+                            run=lambda *a, **k: calls.append(a), register_exit=lambda f: None)
+        self.assertEqual((calls, lookup.call_count), ([('::1', 5050)], 1))
+        # The server starts without reading the dotenv files again, even with FLASK_SKIP_DOTENV=0, which makes
+        # app.run read them whatever its load_dotenv argument says: the launcher read them before the check.
+        with mock.patch.dict('os.environ', {'FLASK_SKIP_DOTENV': '0'}), \
+                mock.patch('flask.cli.load_dotenv') as reread, mock.patch.object(runserver, 'load_dotenv') as early, \
+                mock.patch.object(runserver, 'run_simple') as run_simple, mock.patch.object(runserver, 'show_server_banner'):
+            runserver.serve(app, env={'SERVER_PORT': '5050'}, register_exit=lambda f: None)
+        self.assertEqual((reread.call_count, early.call_count), (0, 0))
+        run_simple.assert_called_once_with('127.0.0.1', 5050, app, use_debugger=False, threaded=True, use_reloader=False)
+        # With debug on, the debugger trusts the bound address and the checked SERVER_HOST name, as it trusted
+        # the name when app.run bound it; Werkzeug's own localhost names stay trusted.
+        with mock.patch.object(runserver, 'run_simple') as run_simple, mock.patch.object(runserver, 'show_server_banner'), \
+                mock.patch.object(runserver, 'start_for_process', return_value=None), \
+                mock.patch.dict('os.environ', {'FLASK_DEBUG': '1'}), \
+                mock.patch.object(runserver.socket, 'getaddrinfo',
+                                  return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, '', ('127.0.0.1', 5050))]):
+            runserver.serve(app, env={'SERVER_HOST': 'dash.test', 'SERVER_PORT': '5050', 'FLASK_DEBUG': '1'},
+                            register_exit=lambda f: None)
+        (host, port, debugged), options = run_simple.call_args
+        self.assertEqual((host, port, options), ('127.0.0.1', 5050, {'use_debugger': False, 'threaded': True,
+                                                                     'use_reloader': True}))
+        self.assertIs(debugged.app, app)
+        self.assertEqual(debugged.trusted_hosts, ['.localhost', '127.0.0.1', 'dash.test'])
+        # The reloader's child trusts the name its watcher checked, not a SERVER_HOST a reload's .env added; with
+        # no name handed over it trusts only the inherited address.
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        watcher = {'FLASK_DEBUG': '1'}
+        with mock.patch.dict('os.environ', {'FLASK_DEBUG': '1'}), mock.patch.object(runserver, 'start_for_process'):
+            runserver.serve(app, env=watcher, run=lambda *a, **k: None, register_exit=lambda f: None)
+            self.assertEqual(watcher[runserver.CHECKED_HOST], '127.0.0.1', 'the implicit default is handed over too')
+            for handed, trusted in (({runserver.CHECKED_HOST: '127.0.0.1'}, '127.0.0.1'), ({}, '127.0.0.1'),
+                                    ({runserver.CHECKED_HOST: 'dash.test'}, 'dash.test')):
+                with self.subTest(handed=handed):
+                    calls = []
+                    child = {'FLASK_DEBUG': '1', 'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': str(listener.fileno()),
+                             'SERVER_HOST': 'added-by-dotenv.test', **handed}
+                    runserver.serve(app, env=child, run=lambda *a, **k: calls.append(k), register_exit=lambda f: None)
+                    self.assertEqual(calls[0]['alias'], trusted)
+        # A call from the flask CLI starts nothing, as app.run would.
+        with mock.patch.object(runserver, 'run_simple') as run_simple, \
+                mock.patch.object(runserver, 'start_for_process') as start:
+            self.assertIsNone(runserver.serve(app, env={'FLASK_RUN_FROM_CLI': 'true', 'SERVER_HOST': '0.0.0.0'},
+                                              register_exit=lambda f: None))
+        self.assertEqual((run_simple.call_count, start.call_count), (0, 0))
+        # Werkzeug serves an inherited socket only when WERKZEUG_RUN_MAIN is 'true'; a stray descriptor otherwise
+        # is ignored and the address is checked and bound, and a child without a usable descriptor stops.
+        calls = []
+        runserver.serve(app, env={'WERKZEUG_SERVER_FD': '-1'}, run=lambda *a, **k: calls.append(a),
+                        register_exit=lambda f: None)
+        self.assertEqual(calls, [('127.0.0.1', 5000)])
+        # A socket that is bound but not listening cannot serve either.
+        unlistened = socket.socket()
+        self.addCleanup(unlistened.close)
+        unlistened.bind(('127.0.0.1', 0))
+        datagram = socket.socket(type=socket.SOCK_DGRAM)
+        self.addCleanup(datagram.close)
+        datagram.bind(('127.0.0.1', 0))
+        for env in ({'WERKZEUG_RUN_MAIN': 'true'}, {'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': 'x'},
+                    {'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': '-1'},
+                    {'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': str(2**80)},
+                    {'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': str(unlistened.fileno())},
+                    {'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': str(datagram.fileno())}):
+            with self.subTest(env=env), self.assertRaises(SystemExit):
+                runserver.serve(app, env=env, run=lambda *a, **k: self.fail('served'), register_exit=lambda f: None)
+        # The reloader's serving child checks the socket its watcher bound, without a lookup, and leaves it open.
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        calls = []
+        with mock.patch.object(runserver.socket, 'getaddrinfo', side_effect=OSError('no lookup')) as lookup:
+            runserver.serve(app, env={'SERVER_HOST': 'dev.test', 'WERKZEUG_RUN_MAIN': 'true',
+                                      'WERKZEUG_SERVER_FD': str(listener.fileno())},
+                            run=lambda *a, **k: calls.append(a), register_exit=lambda f: None)
+        self.assertEqual((calls, lookup.call_count), ([('127.0.0.1', 5000)], 0))
+        self.assertEqual(listener.getsockname()[0], '127.0.0.1', 'the inherited socket stays open')
+        inherited = mock.Mock(family=socket.AF_INET, type=socket.SOCK_STREAM,
+                              **{'getsockname.return_value': ('192.0.2.1', 5000), 'getsockopt.return_value': 1})
+        with mock.patch.object(runserver.socket, 'socket', return_value=inherited), \
+                mock.patch.object(runserver, 'start_for_process') as start, self.assertRaises(SystemExit) as raised:
+            runserver.serve(app, env={'WERKZEUG_RUN_MAIN': 'true', 'WERKZEUG_SERVER_FD': '7'},
+                            run=lambda *a, **k: self.fail('served'),
+                            register_exit=lambda f: None)
+        self.assertIn('192.0.2.1', str(raised.exception.code))
+        self.assertEqual((start.call_count, inherited.detach.call_count), (0, 1))
 
     def test_meta_reports_the_stream_only_where_it_is_served(self):
         def flag(app):
