@@ -81,6 +81,47 @@ def build_events():
         if index % 5 != 2:
             add('OnPostExecute', wrap, tick=(index % 6) * 7 + 3)
         noise(1)
+    # Same-key starts tied at the earliest time share a time-ordered page with
+    # off-page starts between them, each 80 events from its neighbors: a gap
+    # search needs more than one batch from each end, and the high end must
+    # find the off-page start without a post, not the low end's post.
+    spread = keyed('\\Parent\\Spread', 'p')
+    for index in range(9):
+        add('OnPreExecute', spread, tick=0 if index % 3 == 0 else 7 + index)
+        if index % 3 != 2:
+            add('OnPostExecute', spread)
+        noise(40)
+
+    def filler(count):
+        for index in range(count):
+            add('OnInformation', a, package_path='\\Package\\Task')
+
+    # Wide gaps (beyond one search pass) whose only post lies exactly one batch
+    # of 64 IDs past the low end, then exactly one batch short of the high end:
+    # each must be read by the range that continues the previous one.
+    edge = keyed('\\Parent\\Edge', 'e')
+    add('OnPreExecute', edge)
+    filler(64)
+    add('OnPostExecute', edge)
+    filler(100)
+    add('OnPreExecute', edge)
+    filler(100)
+    add('OnPostExecute', edge)
+    filler(64)
+    add('OnPreExecute', edge)
+    add('OnPostExecute', edge)
+    # A short gap of one key, read whole in the first pass, inside another
+    # key's wide gap that a later pass reads: the inner post is read twice.
+    outer, inner = keyed('\\Parent\\Outer', 'o'), keyed('\\Parent\\Inner', 'i')
+    add('OnPreExecute', outer)
+    filler(70)
+    add('OnPreExecute', inner)
+    add('OnPostExecute', inner)
+    add('OnPreExecute', inner)
+    add('OnPostExecute', inner)
+    filler(70)
+    add('OnPreExecute', outer)
+    add('OnPostExecute', outer)
     add('OnPostExecute', tainted, identified=False)
     add('OnPreExecute', keyed('\\Parent\\Hidden', 'h'), identified=False)
     add('OnPreExecute', far)
@@ -89,6 +130,10 @@ def build_events():
     noise(900)
     add('OnPostExecute', far, id_step=10**12)
     add('OnPostExecute', a)
+    # A last start whose post ends the execution: its forward window is short.
+    lone = keyed('\\Parent\\Lone', 'l')
+    add('OnPreExecute', lone)
+    add('OnPostExecute', lone)
     return events
 
 
@@ -153,8 +198,10 @@ class ChildPairingSQLTests(unittest.TestCase):
         self.assertNotIn('catalog.', sql)
         return self.run_batch(sql, parameters)
 
-    def chain(self, sort, descending, take=7):
+    def chain(self, sort, descending, take=7, upper=None):
         fence = self.query('api-children-fence.sql', (EXECUTION,))[0]
+        if upper is not None:
+            fence['upper_id'] = upper
         actual, last, last_time = [], None, None
         for _ in range(100):
             rows = self.query('api-children-page.sql', (EXECUTION, take + 1, fence['upper_id'], last, last_time,
@@ -178,6 +225,9 @@ class ChildPairingSQLTests(unittest.TestCase):
         self.assertIsNotNone(far[0][6])
         self.assertEqual([row[6] for row in expected if row[2] == '\\Parent\\Twice'], [None, None])
         self.assertTrue(all(row[6] is None for row in expected if row[2] == '\\Parent\\C'))
+        self.assertIsNotNone([row for row in expected if row[2] == '\\Parent\\Lone'][0][6])
+        self.assertEqual([row[6] is not None for row in expected if row[2] == '\\Parent\\Spread'],
+                         [True, True, False, False, True, False, False, True, False])
 
     def test_every_page_of_both_orders_matches_independent_pairing(self):
         for sort in ('id', 'time'):
@@ -188,9 +238,83 @@ class ChildPairingSQLTests(unittest.TestCase):
                     self.assertEqual(actual, control(self.events, sort, descending))
 
     def test_post_above_the_start_fence_still_pairs(self):
-        fence = self.query('api-children-fence.sql', (EXECUTION,))[0]
-        posts = [e['event_message_id'] for e in self.events if e['event_name'] == 'OnPostExecute'
-                 and e['operation_id'] == EXECUTION and e['event_message_id'] is not None]
-        self.assertGreater(max(posts), fence['upper_id'])
-        _, actual = self.chain('id', True, take=200)
-        self.assertEqual(actual, control(self.events, 'id', True))
+        # A fence taken before the last start: Far's post lies above it, beyond
+        # its 64-event window, so only the forward walk past the fence finds it.
+        events = [e for e in self.events if e['operation_id'] == EXECUTION and e['event_message_id'] is not None]
+        lone = next(e['event_message_id'] for e in events if e['execution_path'] == '\\Parent\\Lone')
+        upper = max(e['event_message_id'] for e in events if e['event_name'] == 'OnPreExecute'
+                    and e['package_path'] == '\\Package' and e['event_message_id'] < lone)
+        far_post = next(e['event_message_id'] for e in events
+                        if e['execution_path'] == '\\Parent\\Far' and e['event_name'] == 'OnPostExecute')
+        self.assertGreater(far_post, upper)
+        _, actual = self.chain('id', True, take=200, upper=upper)
+        expected = [row for row in control(self.events, 'id', True) if row[0] <= upper]
+        self.assertIsNotNone([row for row in expected if row[2] == '\\Parent\\Far'][0][6])
+        self.assertEqual(actual, expected)
+
+    def separate_page(self, rows, key, change=None):
+        # Rows of one key in execution 9, alone on its page; change edits the page SQL.
+        self.cursor.executemany(
+            'INSERT #child_events VALUES(?,9,CONVERT(datetimeoffset(7),?),?,?,?,?,?,?,?)',
+            [(i, sql_timestamp(Timestamp(BASE_TICKS + i % 10**9)), name, key['package_name'], path, key['execution_path'],
+              key['message_source_id'], 'Call', key['message_source_type']) for i, name, path in rows])
+        fence = self.query('api-children-fence.sql', (9,))[0]
+        sql = load_query('api-children-page.sql').replace('catalog.executions', '#child_executions').replace(
+            'catalog.event_messages', '#child_events')
+        if change:
+            sql = change(sql)
+        self.run_batch('DROP TABLE IF EXISTS #child_page;')
+        return [r for r in self.run_batch(sql, (9, 8, fence['upper_id'], None, None, 0, 1)) if not r['page_empty']]
+
+    def test_starts_at_the_top_of_the_bigint_range(self):
+        # Two starts 138 events and a post apart, the second at the largest
+        # bigint: after the high end finds the post, the low end's next search
+        # step must not overflow.
+        top = 2**63 - 1
+        rows = ([(top - 140, 'OnPreExecute', '\\Package')] + [(top - 140 + i, 'OnInformation', '\\Package\\Task') for i in range(1, 139)]
+                + [(top - 1, 'OnPostExecute', '\\Package'), (top, 'OnPreExecute', '\\Package')])
+        page = self.separate_page(rows, keyed('\\Parent\\Top', 'z'))
+        self.assertEqual([r['observation_id'] for r in page], [top, top - 140])
+        self.assertIsNone(page[0]['ended_at'])
+        self.assertEqual(page[1]['ended_at'].utc_ticks, BASE_TICKS + (top - 1) % 10**9)
+
+    def test_gap_closes_when_its_last_message_disappears(self):
+        # The low end finds the post and the post is then deleted after every
+        # pass: the high end, with no message of the execution left to reach,
+        # must close the gap at once instead of walking 10^12 IDs, and the
+        # start keeps the post it found.
+        far = 10**12 + 100
+        rows = [(100, 'OnPreExecute', '\\Package'), (101, 'OnPostExecute', '\\Package'),
+                (far, 'OnInformation', '\\Package\\Task'), (far + 1, 'OnPreExecute', '\\Package')]
+        marker = '    UPDATE g SET\n        low_found'
+
+        def delete_post(sql):
+            self.assertEqual(sql.count(marker), 1)
+            return sql.replace(marker, 'DELETE #child_events WHERE event_message_id = 101;\n' + marker)
+        page = self.separate_page(rows, keyed('\\Parent\\Vanish', 'v'), delete_post)
+        self.assertEqual([r['observation_id'] for r in page], [far + 1, 100])
+        self.assertIsNone(page[0]['ended_at'])
+        self.assertEqual(page[1]['ended_at'].utc_ticks, BASE_TICKS + 101)
+
+    def test_window_keeps_its_count_when_a_captured_event_disappears(self):
+        # A start, 64 other events, then its post: the forward window is full,
+        # so the walk must still find the post when one captured event is
+        # deleted before the window is matched.
+        start = 5_000_000
+        key = keyed('\\Parent\\Deleted', 'd')
+        rows = ([(start, 'OnPreExecute', '\\Package')] + [(start + i, 'OnInformation', '\\Package\\Task') for i in range(1, 65)]
+                + [(start + 65, 'OnPostExecute', '\\Package')])
+        self.cursor.executemany(
+            'INSERT #child_events VALUES(?,9,CONVERT(datetimeoffset(7),?),?,?,?,?,?,?,?)',
+            [(i, sql_timestamp(Timestamp(BASE_TICKS + i)), name, key['package_name'], path, key['execution_path'],
+              key['message_source_id'], 'Call', key['message_source_type']) for i, name, path in rows])
+        fence = self.query('api-children-fence.sql', (9,))[0]
+        sql = load_query('api-children-page.sql').replace('catalog.executions', '#child_executions').replace(
+            'catalog.event_messages', '#child_events')
+        self.assertEqual(sql.count('UPDATE k SET before_id = w.'), 1)
+        sql = sql.replace('UPDATE k SET before_id = w.', f'DELETE #child_events WHERE event_message_id = {start + 1};\nUPDATE k SET before_id = w.')
+        self.run_batch('DROP TABLE IF EXISTS #child_page;')
+        page = [r for r in self.run_batch(sql, (9, 8, fence['upper_id'], None, None, 0, 1)) if not r['page_empty']]
+        self.assertEqual([r['observation_id'] for r in page], [start])
+        self.assertIsNotNone(page[0]['ended_at'])
+        self.assertEqual(page[0]['ended_at'].utc_ticks, BASE_TICKS + start + 65)

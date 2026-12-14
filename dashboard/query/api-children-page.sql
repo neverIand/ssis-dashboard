@@ -99,87 +99,192 @@ INSERT @key_events
 SELECT k.key_id, k.observation_id, 1, s.started_at
 FROM @key_starts AS k JOIN @child_starts AS s ON s.observation_id = k.observation_id;
 
--- Between two page starts of one key, the nearest keyed event on each side is
--- found by one seek that stops at the first match before the other start.
-INSERT @key_events
-SELECT n.key_id, n.event_message_id, MAX(n.is_start), MAX(n.message_time)
-FROM (
-    SELECT s.key_id, f.event_message_id, f.is_start, f.message_time
-    FROM @key_starts AS s JOIN @child_keys AS k ON k.key_id = s.key_id
-    CROSS APPLY (
-        SELECT TOP (1) e.event_message_id, CASE WHEN e.event_name = N'OnPreExecute' THEN 1 ELSE 0 END AS is_start, e.message_time
-        FROM catalog.event_messages AS e
-        WHERE e.operation_id = @execution_id AND e.event_message_id > s.observation_id AND e.event_message_id < s.next_id
-          AND e.event_name IN (N'OnPreExecute', N'OnPostExecute')
-          AND e.package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(e.package_path) = 16
-          AND e.package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(e.package_name) = DATALENGTH(k.package_name)
-          AND e.execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(e.execution_path) = DATALENGTH(k.execution_path)
-          AND e.message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(e.message_source_id) = DATALENGTH(k.source_id)
-          AND (e.message_source_type = k.source_type OR (e.message_source_type IS NULL AND k.source_type IS NULL))
-        ORDER BY e.event_message_id ASC
-    ) AS f
-    WHERE s.next_id IS NOT NULL
+-- Between two page starts of one key lie the first start's next keyed event
+-- and the second start's previous one. Each gap is searched from both ends in
+-- doubling ID ranges, nearest first, and each end stops at its first keyed
+-- event, so a wide gap is read only from each end to its nearest keyed event:
+-- all of it only when its keyed events lie near one end, or it has none. A read
+-- returns start and post events at package level only; closed bounds on the ID
+-- let it seek the event table within the range, and a TOP bound on the range
+-- keeps it from becoming a join that scans every message. One end's find bounds
+-- the other end's search, which then stops there at the latest.
+DECLARE @gaps TABLE (
+    gap_id bigint NOT NULL PRIMARY KEY, key_id bigint NOT NULL, low bigint NOT NULL, high bigint NOT NULL,
+    low_found bigint NULL, high_found bigint NULL, low_open bit NOT NULL, high_open bit NOT NULL
+);
+INSERT @gaps
+SELECT observation_id, key_id, observation_id, next_id, NULL, NULL, 1, 1
+FROM @key_starts WHERE next_id IS NOT NULL;
+-- low and high bound the part of a gap not read yet. from_low 1 reads up from
+-- low, 0 down from high; a rest of at most two batches is read whole, from low.
+DECLARE @gap_ranges TABLE (pass int NOT NULL, gap_id bigint NOT NULL, from_low bit NOT NULL,
+                           first_id bigint NOT NULL, last_id bigint NOT NULL, PRIMARY KEY (pass, gap_id, from_low));
+-- Gaps of different keys overlap, so each pass reads its ranges merged.
+DECLARE @read_ranges TABLE (pass int NOT NULL, first_id bigint NOT NULL, last_id bigint NOT NULL, PRIMARY KEY (pass, first_id));
+DECLARE @gap_events TABLE (
+    event_message_id bigint NOT NULL PRIMARY KEY, is_start int NOT NULL, message_time datetimeoffset(7) NULL,
+    package_name nvarchar(260) NULL, execution_path nvarchar(max) NULL, message_source_id nvarchar(38) NULL,
+    message_source_type smallint NULL
+);
+DECLARE @gap_hits TABLE (pass int NOT NULL, gap_id bigint NOT NULL, from_low bit NOT NULL, event_message_id bigint NOT NULL,
+                         PRIMARY KEY (pass, gap_id, from_low, event_message_id));
+DECLARE @gap_batch bigint = 64, @pass int = 0;
+WHILE EXISTS (SELECT 1 FROM @gaps WHERE low_open = 1 OR high_open = 1)
+BEGIN
+    SET @pass += 1;
+    -- Each open end first moves to the nearest message of this execution, by an
+    -- ID-only seek on the operation index, so a stretch of other executions'
+    -- messages is passed over unread and a gap with none of its own left closes.
+    UPDATE g SET
+        low = CASE WHEN g.low_open = 0 THEN g.low WHEN n.event_message_id IS NULL THEN g.high - 1 ELSE n.event_message_id - 1 END,
+        high = CASE WHEN g.high_open = 0 THEN g.high WHEN p.event_message_id IS NOT NULL THEN p.event_message_id + 1
+                    WHEN g.low_open = 1 THEN g.high ELSE g.low + 1 END
+    FROM @gaps AS g
+    OUTER APPLY (
+        SELECT TOP (1) event_message_id FROM catalog.event_messages
+        WHERE g.low_open = 1 AND operation_id = @execution_id AND event_message_id > g.low AND event_message_id < g.high
+        ORDER BY event_message_id ASC
+    ) AS n
+    OUTER APPLY (
+        SELECT TOP (1) event_message_id FROM catalog.event_messages
+        WHERE g.high_open = 1 AND operation_id = @execution_id AND event_message_id > g.low AND event_message_id < g.high
+        ORDER BY event_message_id DESC
+    ) AS p
+    WHERE g.low_open = 1 OR g.high_open = 1;
+    INSERT @gap_ranges
+    SELECT @pass, gap_id, 1, low + 1,
+           CASE WHEN high_open = 1 AND high - low - 1 <= 2 * @gap_batch THEN high - 1
+                WHEN @gap_batch < high - 1 - low THEN low + @gap_batch ELSE high - 1 END
+    FROM @gaps WHERE low_open = 1 AND low + 1 <= high - 1
     UNION ALL
-    SELECT s.key_id, b.event_message_id, b.is_start, b.message_time
-    FROM @key_starts AS s JOIN @child_keys AS k ON k.key_id = s.key_id
+    SELECT @pass, gap_id, 0, CASE WHEN @gap_batch < high - 1 - low THEN high - @gap_batch ELSE low + 1 END, high - 1
+    FROM @gaps WHERE high_open = 1 AND low + 1 <= high - 1 AND NOT (low_open = 1 AND high - low - 1 <= 2 * @gap_batch);
+    INSERT @read_ranges
+    SELECT @pass, MIN(first_id), MAX(last_id)
+    FROM (
+        SELECT first_id, last_id, SUM(fresh) OVER (ORDER BY first_id, last_id ROWS UNBOUNDED PRECEDING) AS grp
+        FROM (
+            SELECT first_id, last_id,
+                   CASE WHEN MAX(last_id) OVER (ORDER BY first_id, last_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                             >= first_id - 1 THEN 0 ELSE 1 END AS fresh
+            FROM (SELECT DISTINCT first_id, last_id FROM @gap_ranges WHERE pass = @pass) AS d
+        ) AS m
+    ) AS n
+    GROUP BY grp;
+    INSERT @gap_events
+    SELECT e.event_message_id, CASE WHEN e.event_name = N'OnPreExecute' THEN 1 ELSE 0 END, e.message_time,
+           e.package_name, e.execution_path, e.message_source_id, e.message_source_type
+    FROM @read_ranges AS r
     CROSS APPLY (
-        SELECT TOP (1) e.event_message_id, CASE WHEN e.event_name = N'OnPreExecute' THEN 1 ELSE 0 END AS is_start, e.message_time
-        FROM catalog.event_messages AS e
-        WHERE e.operation_id = @execution_id AND e.event_message_id < s.observation_id AND e.event_message_id > s.previous_id
-          AND e.event_name IN (N'OnPreExecute', N'OnPostExecute')
-          AND e.package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(e.package_path) = 16
-          AND e.package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(e.package_name) = DATALENGTH(k.package_name)
-          AND e.execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(e.execution_path) = DATALENGTH(k.execution_path)
-          AND e.message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(e.message_source_id) = DATALENGTH(k.source_id)
-          AND (e.message_source_type = k.source_type OR (e.message_source_type IS NULL AND k.source_type IS NULL))
-        ORDER BY e.event_message_id DESC
+        SELECT TOP (r.last_id - r.first_id + 1) event_message_id, event_name, package_name, execution_path,
+               message_source_id, message_source_type, message_time
+        FROM catalog.event_messages
+        WHERE operation_id = @execution_id AND event_message_id >= r.first_id AND event_message_id <= r.last_id
+          AND event_name IN (N'OnPreExecute', N'OnPostExecute')
+          AND package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(package_path) = 16
+        ORDER BY event_message_id ASC
+    ) AS e
+    WHERE r.pass = @pass AND NOT EXISTS (SELECT 1 FROM @gap_events AS x WHERE x.event_message_id = e.event_message_id);
+    INSERT @gap_hits
+    SELECT @pass, r.gap_id, r.from_low, e.event_message_id
+    FROM @gap_ranges AS r
+    JOIN @gaps AS g ON g.gap_id = r.gap_id
+    JOIN @child_keys AS k ON k.key_id = g.key_id
+    JOIN @gap_events AS e ON e.event_message_id >= r.first_id AND e.event_message_id <= r.last_id
+    WHERE r.pass = @pass AND e.package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(e.package_name) = DATALENGTH(k.package_name)
+      AND e.execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(e.execution_path) = DATALENGTH(k.execution_path)
+      AND e.message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(e.message_source_id) = DATALENGTH(k.source_id)
+      AND (e.message_source_type = k.source_type OR (e.message_source_type IS NULL AND k.source_type IS NULL));
+    -- A find moves the bound past itself so the other end can still reach it;
+    -- a gap read whole settles both ends at once.
+    UPDATE g SET
+        low_found = ISNULL(a.low_first, g.low_found),
+        high_found = CASE WHEN a.whole = 1 THEN a.low_last ELSE ISNULL(a.high_last, g.high_found) END,
+        low = b.new_low, high = b.new_high,
+        low_open = CASE WHEN g.low_open = 1 AND a.whole = 0 AND a.low_first IS NULL AND b.new_low + 1 <= b.new_high - 1 THEN 1 ELSE 0 END,
+        high_open = CASE WHEN g.high_open = 1 AND a.whole = 0 AND a.high_last IS NULL AND b.new_low + 1 <= b.new_high - 1 THEN 1 ELSE 0 END
+    FROM @gaps AS g
+    CROSS APPLY (
+        SELECT CASE WHEN g.low_open = 1 AND g.high_open = 1 AND g.high - g.low - 1 <= 2 * @gap_batch THEN 1 ELSE 0 END AS whole,
+               (SELECT MIN(event_message_id) FROM @gap_hits WHERE pass = @pass AND gap_id = g.gap_id AND from_low = 1) AS low_first,
+               (SELECT MAX(event_message_id) FROM @gap_hits WHERE pass = @pass AND gap_id = g.gap_id AND from_low = 1) AS low_last,
+               (SELECT MAX(event_message_id) FROM @gap_hits WHERE pass = @pass AND gap_id = g.gap_id AND from_low = 0) AS high_last,
+               (SELECT last_id FROM @gap_ranges WHERE pass = @pass AND gap_id = g.gap_id AND from_low = 1) AS low_end,
+               (SELECT first_id FROM @gap_ranges WHERE pass = @pass AND gap_id = g.gap_id AND from_low = 0) AS high_start
+    ) AS a
+    CROSS APPLY (
+        SELECT CASE WHEN a.low_first IS NOT NULL THEN a.low_first - 1 ELSE ISNULL(a.low_end, g.low) END AS new_low,
+               CASE WHEN a.high_last IS NOT NULL THEN a.high_last + 1 ELSE ISNULL(a.high_start, g.high) END AS new_high
     ) AS b
-    WHERE s.previous_id IS NOT NULL
-) AS n
-GROUP BY n.key_id, n.event_message_id;
+    WHERE g.low_open = 1 OR g.high_open = 1;
+    SET @gap_batch = CASE WHEN @gap_batch < 16777216 THEN @gap_batch * 2 ELSE @gap_batch END;
+END;
+INSERT @key_events
+SELECT g.key_id, e.event_message_id, MAX(e.is_start), MAX(e.message_time)
+FROM @gaps AS g JOIN @gap_events AS e ON e.event_message_id = g.low_found OR e.event_message_id = g.high_found
+GROUP BY g.key_id, e.event_message_id;
 
 -- Before each key's first and after its last page start the neighbor has no
 -- page bound. First look at the key's 64 nearest events of any kind, so each
 -- window reads at most 64 rows; a shorter window reached the execution's
--- first/last event, so the key is settled.
+-- first/last event, so the key is settled. The windows select IDs alone, which
+-- the operation index orders, and only those IDs are then read for matching.
+DECLARE @windows TABLE (key_id bigint NOT NULL, before_key bit NOT NULL, event_message_id bigint NOT NULL,
+                        PRIMARY KEY (key_id, before_key, event_message_id));
+INSERT @windows
+SELECT k.key_id, 1, w.event_message_id
+FROM @child_keys AS k
+CROSS APPLY (
+    SELECT TOP (64) event_message_id FROM catalog.event_messages
+    WHERE operation_id = @execution_id AND event_message_id < k.first_id
+    ORDER BY event_message_id DESC
+) AS w
+WHERE k.open_before = 1
+UNION ALL
+SELECT k.key_id, 0, w.event_message_id
+FROM @child_keys AS k
+CROSS APPLY (
+    SELECT TOP (64) event_message_id FROM catalog.event_messages
+    WHERE operation_id = @execution_id AND event_message_id > k.last_id
+    ORDER BY event_message_id ASC
+) AS w
+WHERE k.open_after = 1;
 UPDATE k SET before_id = w.found_id, open_before = CASE WHEN w.found_id IS NULL AND w.window_rows = 64 THEN 1 ELSE 0 END
 FROM @child_keys AS k
 CROSS APPLY (
-    SELECT MAX(CASE WHEN c.matches = 1 THEN c.event_message_id END) AS found_id,
-           COUNT(*) AS window_rows
-    FROM (
-        SELECT TOP (64) event_message_id,
-               CASE WHEN event_name IN (N'OnPreExecute', N'OnPostExecute')
-                     AND package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(package_path) = 16
-                     AND package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(package_name) = DATALENGTH(k.package_name)
-                     AND execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(execution_path) = DATALENGTH(k.execution_path)
-                     AND message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(message_source_id) = DATALENGTH(k.source_id)
-                     AND (message_source_type = k.source_type OR (message_source_type IS NULL AND k.source_type IS NULL))
+    SELECT MAX(CASE WHEN m.matches = 1 THEN m.event_message_id END) AS found_id, COUNT(*) AS window_rows
+    FROM @windows AS i
+    OUTER APPLY (
+        SELECT e.event_message_id, CASE WHEN e.event_name IN (N'OnPreExecute', N'OnPostExecute')
+                     AND e.package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(e.package_path) = 16
+                     AND e.package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(e.package_name) = DATALENGTH(k.package_name)
+                     AND e.execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(e.execution_path) = DATALENGTH(k.execution_path)
+                     AND e.message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(e.message_source_id) = DATALENGTH(k.source_id)
+                     AND (e.message_source_type = k.source_type OR (e.message_source_type IS NULL AND k.source_type IS NULL))
                     THEN 1 ELSE 0 END AS matches
-        FROM catalog.event_messages
-        WHERE operation_id = @execution_id AND event_message_id < k.first_id
-        ORDER BY event_message_id DESC
-    ) AS c
+        FROM catalog.event_messages AS e
+        WHERE e.operation_id = @execution_id AND e.event_message_id = i.event_message_id
+    ) AS m
+    WHERE i.key_id = k.key_id AND i.before_key = 1
 ) AS w
 WHERE k.open_before = 1;
 UPDATE k SET after_id = w.found_id, open_after = CASE WHEN w.found_id IS NULL AND w.window_rows = 64 THEN 1 ELSE 0 END
 FROM @child_keys AS k
 CROSS APPLY (
-    SELECT MIN(CASE WHEN c.matches = 1 THEN c.event_message_id END) AS found_id,
-           COUNT(*) AS window_rows
-    FROM (
-        SELECT TOP (64) event_message_id,
-               CASE WHEN event_name IN (N'OnPreExecute', N'OnPostExecute')
-                     AND package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(package_path) = 16
-                     AND package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(package_name) = DATALENGTH(k.package_name)
-                     AND execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(execution_path) = DATALENGTH(k.execution_path)
-                     AND message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(message_source_id) = DATALENGTH(k.source_id)
-                     AND (message_source_type = k.source_type OR (message_source_type IS NULL AND k.source_type IS NULL))
+    SELECT MIN(CASE WHEN m.matches = 1 THEN m.event_message_id END) AS found_id, COUNT(*) AS window_rows
+    FROM @windows AS i
+    OUTER APPLY (
+        SELECT e.event_message_id, CASE WHEN e.event_name IN (N'OnPreExecute', N'OnPostExecute')
+                     AND e.package_path COLLATE Latin1_General_100_BIN2 = N'\Package' AND DATALENGTH(e.package_path) = 16
+                     AND e.package_name COLLATE Latin1_General_100_BIN2 = k.package_name AND DATALENGTH(e.package_name) = DATALENGTH(k.package_name)
+                     AND e.execution_path COLLATE Latin1_General_100_BIN2 = k.execution_path AND DATALENGTH(e.execution_path) = DATALENGTH(k.execution_path)
+                     AND e.message_source_id COLLATE Latin1_General_100_BIN2 = k.source_id AND DATALENGTH(e.message_source_id) = DATALENGTH(k.source_id)
+                     AND (e.message_source_type = k.source_type OR (e.message_source_type IS NULL AND k.source_type IS NULL))
                     THEN 1 ELSE 0 END AS matches
-        FROM catalog.event_messages
-        WHERE operation_id = @execution_id AND event_message_id > k.last_id
-        ORDER BY event_message_id ASC
-    ) AS c
+        FROM catalog.event_messages AS e
+        WHERE e.operation_id = @execution_id AND e.event_message_id = i.event_message_id
+    ) AS m
+    WHERE i.key_id = k.key_id AND i.before_key = 0
 ) AS w
 WHERE k.open_after = 1;
 
