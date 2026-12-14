@@ -1,6 +1,7 @@
 import { createDisplay, formatCode } from './display.js';
 import { chartAttribute as attribute, durationTick, mountChartInteraction, renderChartAxes } from './chart-view.js';
 import { reserveLoadingSpace } from './loading-space.js';
+import { requireNodes } from './mount-parts.js';
 
 const chartKey = 'sd-history-chart';
 // Standalone History opens the chart by default and remembers the reader's last choice in this browser only.
@@ -14,6 +15,8 @@ export function mountHistoryChart(root, { metadata, remember = false, openExecut
   const toggle = get('toggle'), panel = get('panel'), svg = get('plot'), selectedText = get('selected'), scale = get('scale'),
     empty = get('empty');
   const xAxis = get('x-axis'), yAxis = get('y-axis'), count = get('count'), mixed = get('mixed');
+  // Checked before anything is mounted, so markup without one of them leaves no listener behind.
+  requireNodes('History chart', toggle, panel, svg, selectedText, scale, empty, xAxis, yAxis, count, mixed);
   const window = document.defaultView;
   const display = createDisplay({ timeZone: metadata.display_timezone }), rows = new Map();
   const reserveSpace = reserveLoadingSpace(panel);

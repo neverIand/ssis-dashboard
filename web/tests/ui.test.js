@@ -122,6 +122,15 @@ test('info tips work on hover/focus, fit beside the viewport scrollbar, dismiss 
   dispatch(document, 'keydown', button, 'Escape'); assert.equal(tip.matches(':popover-open'), false);
   assert.equal(document.activeElement, button);
   dispose(); container.dispatchEvent(new Event('pointerenter')); assert.equal(tip.matches(':popover-open'), false);
+
+  // A second trigger whose tip is missing: nothing is bound, not even for the first.
+  const other = new Node(document, 'span'), orphan = new Node(document, 'button');
+  orphan.setAttribute('aria-describedby', 'missing');
+  root.append(other); other.append(orphan);
+  root.querySelectorAll = () => [button, orphan];
+  assert.throws(() => mountInfoTips(root), /Missing info tip markup/);
+  container.dispatchEvent(new Event('pointerenter'));
+  assert.equal(tip.matches(':popover-open'), false);
 });
 
 // A header double: in the row measure mode the links and tools measure `needed` px; in the space mode they span the

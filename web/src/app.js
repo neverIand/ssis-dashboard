@@ -1,7 +1,6 @@
 // Start one screen per document, chosen by data-screen.
 export function startApp(root, { window, screens, mountTips }) {
-  let dispose;
-  const disposeTips = mountTips(root);
+  let dispose, disposeTips;
   window.addEventListener('pagehide', () => {
     dispose?.();
     disposeTips?.();
@@ -10,6 +9,8 @@ export function startApp(root, { window, screens, mountTips }) {
     if (event.persisted) window.location.reload();
   });
   try {
+    // Tips whose markup is incomplete stop the start-up as a screen would, with nothing of theirs left behind.
+    disposeTips = mountTips(root);
     if (!Object.hasOwn(screens, root.dataset.screen)) throw new TypeError('Unknown screen.');
     dispose = screens[root.dataset.screen](root).dispose;
   } catch {

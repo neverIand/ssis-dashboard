@@ -445,6 +445,40 @@ test('a page-one reset during an outage drops rows of the old path, so Next wait
   assert.deepEqual([run.state.events.phase, ...shown()], ['ready', 1, '1', true]);
 });
 
+test('after a failed refresh, Latest or a new order shows no old rows as page one while the execution read waits', async t => {
+  let outage = false, base = null;
+  const at = { undefined: 1, c2: 2, c3: 3 };
+  const run = setup(t, (resource, { params } = {}) => {
+    if (resource === 'executions/17') {
+      if (base) return base.promise;
+      return outage ? Promise.reject(new ApiError('http', { status: 503, code: 'database_unavailable' })) : detailResponse('17');
+    }
+    const index = at[params.cursor];
+    return eventPage([eventRow(String(index))], { ...params, has_more: index < 3, next_cursor: index < 3 ? `c${index + 1}` : null });
+  }, { metadata: eventMetadata(), initialTab: { tab: 'events', kind: 'all' }, autoRefresh: false });
+  const events = run.owner.section('events');
+  const shown = () => [run.state.events.phase, run.state.events.pageNumber, run.state.events.page?.data[0].event_id ?? null,
+    run.state.events.stale];
+  await run.owner.load();
+  for (const [name, reset] of [['latest', () => events.latest()],
+    ['order', () => events.order({ direction: run.state.events.query.direction === 'asc' ? 'desc' : 'asc' })]]) {
+    await events.next();
+    outage = true;
+    await run.owner.refresh();
+    assert.deepEqual(shown(), ['error', 2, '2', true], name);
+    outage = false;
+    base = deferred();
+    const read = reset();
+    assert.equal(run.calls.at(-1).resource, 'executions/17', name);
+    assert.deepEqual(shown(), ['loading', 1, null, false], name);
+    base.resolve(detailResponse('17'));
+    base = null;
+    await read;
+    assert.equal(run.calls.at(-1).params.cursor, undefined, name);
+    assert.deepEqual(shown(), ['ready', 1, '1', false], name);
+  }
+});
+
 test('a page move keeps the rows shown through an outage, yields to a new search, and is not replayed once cancelled', async t => {
   let outage = false, hold = null, baseHold = null;
   const at = { undefined: 1, c2: 2, c3: 3 };

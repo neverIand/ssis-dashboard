@@ -1,3 +1,4 @@
+import { requireNodes } from './mount-parts.js';
 import { detailTabs, detailFragment, readDetailFragment, defaultDetailTab, tabAllowed } from './detail-navigation.js';
 
 export function mountDetailTabs(root, { metadata, select }) {
@@ -5,6 +6,7 @@ export function mountDetailTabs(root, { metadata, select }) {
   const window = document.defaultView;
   const tabs = detailTabs.map(([key, label]) => ({ key, label,
     button: root.querySelector(`[data-${key}-toggle]`), panel: root.querySelector(`[data-detail-tab-panel="${key}"]`) }));
+  requireNodes('detail tab', ...tabs.flatMap(tab => [tab.button, tab.panel]));
   let current = null;
   let pendingReveal = null;
   const cancelReveal = () => { pendingReveal = null; };

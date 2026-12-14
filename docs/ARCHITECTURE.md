@@ -100,7 +100,7 @@ The timeline consumes server-defined UTC/calendar buckets with zero filling. Bef
 
 `/app/executions/{id}` is a database-free shell for a validated decimal ID; it loads metadata, then the authorized base execution. One detail owner holds the ID, generation, base observation, section state and refresh lifetime; an ID change rejects all late results. A missing, hidden or denied base stops automatic retries; a section denial clears only that section.
 
-The active tab (Events, Executables, Package calls, Parameters, Overrides or History) is the only section a refresh reads: base, then that section. Disabled tabs explain their policy and send nothing. `section-table.js` shares controls, Retry, keyed rows, focus, scroll and disclosures across sections.
+The active tab (Events, Executables, Package calls, Parameters, Overrides or History) is the only section a refresh reads: base, then that section. Disabled tabs explain their policy and send nothing. `section-table.js` shares controls, Retry, keyed rows, focus, scroll and disclosures across sections. Each section, the tabs, the History chart and the info tips check the nodes they need while mounting, and `mount-parts.js` disposes what the detail screen or a table already mounted when a later part throws, so served markup that lacks a required node stops the page with its start-up error instead of leaving listeners or requests behind. Optional nodes (the History return link, legacy links, tab notes, the earliest-error summary and individual summary fields) may be absent.
 
 | Section | Boundary |
 | --- | --- |

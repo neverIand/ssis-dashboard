@@ -1,3 +1,5 @@
+import { requireNodes } from './mount-parts.js';
+
 // Presentation only: these helpers own no data, requests or timers.
 const paths = {
   pause: 'M8 5v14 M16 5v14',
@@ -195,8 +197,10 @@ export function mountInfoTips(root) {
   const listen = (node, event, action) => {
     node.addEventListener(event, action); removers.push(() => node.removeEventListener(event, action));
   };
-  const tips = [...root.querySelectorAll('.info-trigger')].map(button => {
-    const tip = document.getElementById(button.getAttribute('aria-describedby'));
+  const pairs = [...root.querySelectorAll('.info-trigger')]
+    .map(button => [button, document.getElementById(button.getAttribute('aria-describedby'))]);
+  requireNodes('info tip', ...pairs.flatMap(([button, tip]) => [tip, button.parentElement]));
+  const tips = pairs.map(([button, tip]) => {
     const container = button.parentElement;
     let hovered = false;
     const hide = () => tip.hidePopover();

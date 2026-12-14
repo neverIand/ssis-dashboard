@@ -10,14 +10,14 @@ import { executablePage } from './executable-fixture.js';
 import { childPage } from './child-fixture.js';
 import { timelineMetadata } from './timeline-fixture.js';
 
-function mount(t, options = {}) {
+function mount(t, options = {}, hooks = {}) {
   const dom = detailDOM(), calls = [];
   const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order']
     .map(key => [key, value => calls.push([key, value])]));
-  const owner = mountSectionTable(dom.root, { metadata: eventMetadata(), actions }, {
+  let owner;
+  const view = mountSectionTable(dom.root, { metadata: eventMetadata(), actions }, {
     resource: 'events', columns: 3, identity: 'id', ...options,
-  });
-  const view = owner.mount({
+  }, base => (owner = base, {
     loading: 'Loading rows…', notLoaded: 'No rows loaded.', previousPage: 'Previous row page shown.',
     emptyMessage: (_page, number) => number > 1 ? 'No rows remain.' : 'No rows.',
     pageInfo: (page, state) => `Page ${state.pageNumber} · ${page.data.length} rows`,
@@ -36,7 +36,8 @@ function mount(t, options = {}) {
       row.details.hidden = item.hidden === true;
       return row;
     },
-  });
+    ...hooks,
+  }));
   t.after(() => view.dispose());
   return { ...dom, owner, view, calls, rows: owner.rows, scroll: dom.get('events-scroll') };
 }
@@ -170,6 +171,22 @@ test('a disabled shared table hides its supplied rows and shows its capability h
   assert.equal(run.get('events-limit').disabled, true);
 });
 
+test('shared disposal releases the viewport and order controls before the adapter closes its popovers', t => {
+  const seen = [];
+  let limit, scroll, next;
+  const record = step => seen.push([step, limit.disabled, scroll.dataset.stickyTable, next.disabled]);
+  const run = mount(t, {}, { beforeDispose: () => record('beforeDispose') });
+  ({ scroll } = run);
+  limit = run.get('events-limit'); next = run.get('events-next');
+  run.view.render(state([{ id: '1' }]), false, true);
+  assert.deepEqual([limit.disabled, scroll.dataset.stickyTable, next.disabled], [false, '', false]);
+  run.owner.own(() => record('own'));
+  run.view.dispose();
+  // Order controls disabled and viewport markers gone before the adapter's hook; the shared controls follow later.
+  assert.deepEqual(seen, [['beforeDispose', true, undefined, false], ['own', true, undefined, false]]);
+  assert.equal(next.disabled, true);
+});
+
 test('shared disposal removes toolbar and adapter listeners, clears state and releases loading space', t => {
   const run = mount(t);
   let inputs = 0;
@@ -266,9 +283,9 @@ for (const resource of ['executables', 'children', 'events', 'parameters', 'over
     const dom = detailDOM(), table = dom.get(`${resource}-table`), scroll = dom.get(`${resource}-scroll`);
     const toolbar = dom.get(`${resource}-toolbar`), measured = geometry(dom.window, table, scroll, toolbar);
     const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order'].map(key => [key, () => {}]));
-    const owner = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions }, { resource, columns: 1, identity: 'id' });
-    const view = owner.mount({ loading: 'Loading…', notLoaded: 'Not loaded.', previousPage: 'Previous page shown.',
-      emptyMessage: () => 'Empty.', pageInfo: () => 'Page loaded.' });
+    const view = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions }, { resource, columns: 1, identity: 'id' },
+      () => ({ loading: 'Loading…', notLoaded: 'Not loaded.', previousPage: 'Previous page shown.',
+        emptyMessage: () => 'Empty.', pageInfo: () => 'Page loaded.' }));
     t.after(view.dispose);
     view.render(readyState(), false, true);
     assert.equal(measured.calls.length, 0, 'initial load leaves the window alone');
@@ -335,9 +352,8 @@ test('rejected busy paging keeps the current scroll position and focus', async t
   const dom = detailDOM(), table = dom.get('history-table'), scroll = dom.get('history-scroll');
   const measured = geometry(dom.window, table, scroll, dom.get('history-toolbar'));
   const actions = Object.fromEntries(['toggle', 'retry', 'previous', 'next', 'latest', 'order'].map(key => [key, () => {}]));
-  const owner = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions },
-    { resource: 'history', columns: 1, identity: 'id' });
-  const view = owner.mount({ emptyMessage: () => 'Empty.', pageInfo: () => 'Page loaded.' });
+  const view = mountSectionTable(dom.root, { metadata: timelineMetadata(), actions },
+    { resource: 'history', columns: 1, identity: 'id' }, () => ({ emptyMessage: () => 'Empty.', pageInfo: () => 'Page loaded.' }));
   t.after(view.dispose);
   view.render(readyState({ page: null, phase: 'loading' }), true, true);
   const next = dom.get('history-next');

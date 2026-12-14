@@ -283,22 +283,22 @@ export function createDetailLoader({ api, executionId, metadata, publish, timeou
       else return sectionAction(key, { keep: false });
     } else if (pending.length) return run({ base: false, pending, cycle });
   }
+  // Latest and a new order start the path again: its old rows are not page one, even while a base read
+  // (after a failed refresh) comes first.
+  function restart(key, query = state[key].query) {
+    paths[key] = emptyPath();
+    updateSection(key, { query, page: null, error: null, stale: false, notice: '', phase: 'loading' });
+    return sectionAction(key, { index: 0, keep: false });
+  }
   function orderSection(key, changes) {
     if (disposed || active || !state.response || !state[key].open) return;
-    const query = definitions[key].query({ ...state[key].query, ...changes }, metadata);
-    paths[key] = emptyPath();
-    updateSection(key, { query });
-    return sectionAction(key, { index: 0, keep: false });
+    return restart(key, definitions[key].query({ ...state[key].query, ...changes }, metadata));
   }
   const next = key => !busy() && canNext(key)
     ? sectionAction(key, { index: paths[key].index + 1, keep: false }) : undefined;
   const previous = key => !busy() && paths[key].index > 0
     ? sectionAction(key, { index: paths[key].index - 1, keep: false }) : undefined;
-  function latest(key) {
-    if (busy()) return;
-    paths[key] = emptyPath();
-    return sectionAction(key, { index: 0, keep: false });
-  }
+  const latest = key => !busy() && !disposed && state.response && state[key].open ? restart(key) : undefined;
   function applySection(key, changes) {
     if (disposed || !allowed(key) || !state.response || !state[key].open) return;
     const previous = state[key].query, query = definitions[key].query({ ...previous, ...changes }, metadata);

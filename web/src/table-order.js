@@ -1,3 +1,5 @@
+import { requireNodes } from './mount-parts.js';
+
 // Detail-table controls share view operations; the detail owner still owns requests.
 export function mountTableOrder(root, { resource, metadata, onOrder, sorts = [] }) {
   const document = root.ownerDocument, get = key => root.querySelector(`[data-${resource}-${key}]`);
@@ -5,6 +7,8 @@ export function mountTableOrder(root, { resource, metadata, onOrder, sorts = [] 
   const sort = sorts.length > 1 ? get('sort') : null;
   const headers = Object.fromEntries(sorts.filter(item => item.header)
     .map(item => [`header-${item.key}`, get(`header-${item.key}`)]));
+  // Checked before anything is mounted, so markup without one of them leaves no listener behind.
+  requireNodes(`${resource} order`, limit, notice, ...(sorts.length > 1 ? [sort] : []), ...Object.values(headers));
   const listeners = [];
   let current = null, blocked = true, sizesKey = null;
   function listen(node, event, handler) {

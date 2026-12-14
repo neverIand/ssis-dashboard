@@ -60,6 +60,16 @@ test('a screen that throws while mounting reports the same startup error', () =>
   assert.equal(app.status.textContent, startupError);
 });
 
+test('info tips that throw while mounting report the startup error and mount no screen', () => {
+  const app = harness();
+  app.options.mountTips = () => { app.log.push(['tips']); throw new TypeError('Missing info tip markup.'); };
+  startApp(app.root, app.options);
+  assert.equal(app.root.dataset.startup, 'error');
+  assert.equal(app.status.textContent, startupError);
+  app.page('pagehide', false);
+  assert.deepEqual(app.log, [['tips']]);
+});
+
 test('pagehide disposes the screen and info tips for both persisted values', () => {
   for (const persisted of [false, true]) {
     const app = harness();
