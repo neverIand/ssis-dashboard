@@ -905,6 +905,20 @@ td > :is(.status-badge, .result-badge) { vertical-align: top; line-height: 1lh; 
   [data-history-table] col:is(:nth-child(1), :nth-child(6)) { width: auto; }
   [data-history-table] col:not(:nth-child(1), :nth-child(6)) { width: 1%; }
   [data-history-table] :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(4)) { max-width: 11.5rem; }
+  /* With no rows to size them, content-width columns take their usual populated width instead of bunching. */
+  [data-execution-table]:has(> tbody > tr > .empty-state) > thead th {
+    &:nth-child(1) { width: 3.8rem; }
+    &:nth-child(4) { width: 9.7rem; }
+    &:nth-child(5) { width: 4.6rem; }
+    &:nth-child(6) { width: 5.4rem; }
+    &:nth-child(9) { width: 6.3rem; }
+  }
+  [data-history-table]:has(> tbody > tr > .empty-state) > colgroup > col {
+    &:nth-child(2) { width: 10.3rem; }
+    &:is(:nth-child(3), :nth-child(4)) { width: 4.9rem; }
+    &:nth-child(5) { width: 5.7rem; }
+    &:nth-child(7) { width: 6rem; }
+  }
 }
 /* Up to wide screens. */
 @media (width <= 66.6667rem) {

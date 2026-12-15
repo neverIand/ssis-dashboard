@@ -69,6 +69,40 @@ class FrontendShellTests(unittest.TestCase):
         self.assertNotIn('Default window', html)
         self.connect.assert_not_called()
 
+    def test_overview_pickers_sit_outside_the_disabled_filter_fieldset_temporarily(self):
+        # TEMPORARY Chrome workaround (docs/PROGRESS.md, Next actions): Chrome dropped the page heading's boxes when
+        # its text changed while a picker in the same fieldset was open and the picker then closed. The triggers stay
+        # in the initially disabled fieldset; the pickers follow it in the same form. Remove when they move back.
+        class Placement(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack, self.triggers, self.pickers, self.disabled = [], {}, {}, None
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag in ('input', 'br', 'img', 'meta', 'link', 'col', 'source', 'hr', 'wbr'):
+                    return
+                if tag == 'fieldset' and attrs.get('class') == 'filter-fields':
+                    self.disabled = 'disabled' in attrs
+                place = ('form' if any(t == 'form' and a.get('id') == 'overview-filters' for t, a in self.stack) else None,
+                         any(t == 'fieldset' and a.get('class') == 'filter-fields' for t, a in self.stack))
+                if tag == 'button' and attrs.get('aria-haspopup') == 'dialog':
+                    self.triggers[attrs.get('popovertarget')] = place
+                if tag == 'div' and (attrs.get('id') or '').endswith('-picker'):
+                    self.pickers[attrs['id']] = place
+                self.stack.append((tag, attrs))
+
+            def handle_endtag(self, tag):
+                while self.stack and self.stack.pop()[0] != tag:
+                    pass
+
+        parser = Placement()
+        parser.feed(self.client.get('/app/').get_data(as_text=True))
+        names = [f'{kind}-picker' for kind in ('folder', 'project', 'package', 'status', 'created')]
+        self.assertIs(parser.disabled, True)
+        self.assertEqual({name: parser.triggers.get(name) for name in names}, dict.fromkeys(names, ('form', True)))
+        self.assertEqual({name: parser.pickers.get(name) for name in names}, dict.fromkeys(names, ('form', False)))
+
     def test_only_successful_native_shells_receive_the_strict_content_security_policy(self):
         strict = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
                   "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")

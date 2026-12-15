@@ -44,73 +44,78 @@
                             {% call tip('cohort-tip', 'About summary counts', 'All-status counts in this creation window; the list uses the selected statuses.') %}<span data-summary-other-note hidden></span><span data-cohort-tip-window></span>{% endcall %}
                         </div>
                     </div>
-                    {% for kind in ['folder', 'project'] %}
-                    <div id="{{ kind }}-picker" class="filter-popover" data-filter-panel="{{ kind }}" role="dialog" aria-labelledby="{{ kind }}-heading" popover="auto">
-                        <div class="popover-heading"><h2 id="{{ kind }}-heading">{{ kind|capitalize }}</h2></div>
-                        <label for="{{ kind }}-search" class="visually-hidden">Search {{ kind }}s</label>
-                        <div class="picker-field">
-                            <input id="{{ kind }}-search" type="text" role="searchbox" enterkeyhint="search" placeholder="Search {{ kind }}s" autocomplete="off" maxlength="128" aria-describedby="{{ kind }}-search-status" autofocus>
-                            <button type="button" data-clear-picker="{{ kind }}" aria-label="Clear search" hidden>×</button>
-                        </div>
-                        <button type="button" class="catalog-choice" data-all-scope="{{ kind }}">All {{ kind }}s</button>
-                        <div class="catalog-choices" data-catalog-choices="{{ kind }}"></div>
-                        <p id="{{ kind }}-search-status" class="resource-status" data-catalog-status="{{ kind }}" role="status"></p>
-                        <div class="popover-actions">
-                            <button type="button" data-catalog-more="{{ kind }}" hidden>Load more</button>
-                            <button type="button" data-catalog-retry="{{ kind }}" hidden>Retry</button>
-                            <button type="button" data-exact-scope="{{ kind }}" hidden>Use exact name</button>
-                        </div>
+                </fieldset>
+                {# TEMPORARY workaround (15 December 2026): the pickers sit outside the fieldset that holds the page heading.
+                   Chrome drops the boxes of a size container's children (the heading) when text inside it changes while a
+                   popover in the same fieldset is open and that popover then closes; likely Chromium issue 379030050, whose
+                   probable fix (CL 8888731) first ships in Chrome 161. Their triggers stay in the fieldset, so disabling it
+                   still keeps them closed. Move them back once fixed versions are the floor (docs/PROGRESS.md). #}
+                {% for kind in ['folder', 'project'] %}
+                <div id="{{ kind }}-picker" class="filter-popover" data-filter-panel="{{ kind }}" role="dialog" aria-labelledby="{{ kind }}-heading" popover="auto">
+                    <div class="popover-heading"><h2 id="{{ kind }}-heading">{{ kind|capitalize }}</h2></div>
+                    <label for="{{ kind }}-search" class="visually-hidden">Search {{ kind }}s</label>
+                    <div class="picker-field">
+                        <input id="{{ kind }}-search" type="text" role="searchbox" enterkeyhint="search" placeholder="Search {{ kind }}s" autocomplete="off" maxlength="128" aria-describedby="{{ kind }}-search-status" autofocus>
+                        <button type="button" data-clear-picker="{{ kind }}" aria-label="Clear search" hidden>×</button>
                     </div>
-                    {% endfor %}
-                    <div id="package-picker" class="filter-popover" data-filter-panel="package" role="dialog" aria-labelledby="package-heading" popover="auto">
-                        <div class="popover-heading"><h2 id="package-heading">Package</h2></div>
-                        <label for="package-name" class="visually-hidden">Exact package name</label>
-                        <div class="picker-field">
-                            <input id="package-name" type="text" placeholder="Exact package name" autocomplete="off" spellcheck="false" maxlength="260" aria-describedby="package-status" autofocus>
-                            <button type="button" data-clear-picker="package" aria-label="Clear package name" hidden>×</button>
-                        </div>
-                        <p id="package-status" class="resource-status" data-package-status role="status"></p>
-                        <div class="popover-actions"><button type="button" data-apply-package>Apply</button></div>
+                    <button type="button" class="catalog-choice" data-all-scope="{{ kind }}">All {{ kind }}s</button>
+                    <div class="catalog-choices" data-catalog-choices="{{ kind }}"></div>
+                    <p id="{{ kind }}-search-status" class="resource-status" data-catalog-status="{{ kind }}" role="status"></p>
+                    <div class="popover-actions">
+                        <button type="button" data-catalog-more="{{ kind }}" hidden>Load more</button>
+                        <button type="button" data-catalog-retry="{{ kind }}" hidden>Retry</button>
+                        <button type="button" data-exact-scope="{{ kind }}" hidden>Use exact name</button>
                     </div>
-                    <div id="status-picker" class="filter-popover status-popover" data-filter-panel="status" role="dialog" aria-labelledby="status-heading" popover="auto">
-                        <div class="popover-heading"><h2 id="status-heading">Status</h2></div>
-                        <fieldset id="status" class="status-options"><legend class="visually-hidden">Execution statuses</legend>
-                            <div data-status-choices><label><input type="checkbox" name="status" value="" checked autofocus>All statuses</label></div>
-                        </fieldset>
-                        <div class="popover-actions"><button type="button" data-status-done popovertarget="status-picker" popovertargetaction="hide">Done</button></div>
+                </div>
+                {% endfor %}
+                <div id="package-picker" class="filter-popover" data-filter-panel="package" role="dialog" aria-labelledby="package-heading" popover="auto">
+                    <div class="popover-heading"><h2 id="package-heading">Package</h2></div>
+                    <label for="package-name" class="visually-hidden">Exact package name</label>
+                    <div class="picker-field">
+                        <input id="package-name" type="text" placeholder="Exact package name" autocomplete="off" spellcheck="false" maxlength="260" aria-describedby="package-status" autofocus>
+                        <button type="button" data-clear-picker="package" aria-label="Clear package name" hidden>×</button>
                     </div>
-                    <div id="created-picker" class="filter-popover created-popover" data-filter-panel="created" role="dialog" aria-labelledby="created-heading" popover="auto">
-                        <div class="popover-heading"><h2 id="created-heading">Created</h2></div>
-                        <div class="creation-presets" role="group" aria-label="Creation window">
-                            {% for value, label in [('today', 'Today'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('30d', 'Last 30 days'), ('180d', 'Last 180 days'), ('custom', 'Custom range')] %}
-                            <button type="button" class="catalog-choice" data-created-preset="{{ value }}" aria-pressed="false"{% if loop.first %} autofocus{% endif %}>{{ label }}</button>
+                    <p id="package-status" class="resource-status" data-package-status role="status"></p>
+                    <div class="popover-actions"><button type="button" data-apply-package>Apply</button></div>
+                </div>
+                <div id="status-picker" class="filter-popover status-popover" data-filter-panel="status" role="dialog" aria-labelledby="status-heading" popover="auto">
+                    <div class="popover-heading"><h2 id="status-heading">Status</h2></div>
+                    <fieldset id="status" class="status-options"><legend class="visually-hidden">Execution statuses</legend>
+                        <div data-status-choices><label><input type="checkbox" name="status" value="" checked autofocus>All statuses</label></div>
+                    </fieldset>
+                    <div class="popover-actions"><button type="button" data-status-done popovertarget="status-picker" popovertargetaction="hide">Done</button></div>
+                </div>
+                <div id="created-picker" class="filter-popover created-popover" data-filter-panel="created" role="dialog" aria-labelledby="created-heading" popover="auto">
+                    <div class="popover-heading"><h2 id="created-heading">Created</h2></div>
+                    <div class="creation-presets" role="group" aria-label="Creation window">
+                        {% for value, label in [('today', 'Today'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('30d', 'Last 30 days'), ('180d', 'Last 180 days'), ('custom', 'Custom range')] %}
+                        <button type="button" class="catalog-choice" data-created-preset="{{ value }}" aria-pressed="false"{% if loop.first %} autofocus{% endif %}>{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                    <div data-custom-window hidden>
+                        <div class="date-fields">
+                            {% for bound, label in [('from', 'Start date'), ('to', 'End date')] %}
+                            <label for="{{ bound }}-date">{{ label }}<input id="{{ bound }}-date" type="date" min="0001-01-01" max="9999-12-31"></label>
                             {% endfor %}
                         </div>
-                        <div data-custom-window hidden>
-                            <div class="date-fields">
-                                {% for bound, label in [('from', 'Start date'), ('to', 'End date')] %}
-                                <label for="{{ bound }}-date">{{ label }}<input id="{{ bound }}-date" type="date" min="0001-01-01" max="9999-12-31"></label>
-                                {% endfor %}
-                            </div>
-                            <label class="check-label"><input id="include-time" type="checkbox">Include time</label>
-                            <div class="date-fields" data-time-fields hidden>
-                                <label for="from-time">Start time (inclusive)<input id="from-time" type="time" step="1"></label>
-                                <label for="to-time">End time (exclusive)<input id="to-time" type="time" step="1"></label>
-                            </div>
-                            <div class="date-fields">
-                                {% for bound, label in [('from', 'Start'), ('to', 'End')] %}
-                                <label data-occurrence-label="{{ bound }}" hidden>{{ label }} time occurs twice<select id="{{ bound }}-occurrence"><option value="">Choose occurrence</option><option value="0">First occurrence</option><option value="1">Second occurrence</option></select></label>
-                                {% endfor %}
-                            </div>
-                            <p class="resource-status" data-time-help>Start and end dates included. A blank date uses the server default.</p>
-                            <details class="exact-times"><summary>Advanced: exact timestamps</summary><p class="resource-status">Optional: paste a timestamp with Z or an offset. Up to 7 fractional digits are preserved.</p>
-                                <div class="date-fields"><div><label for="from">From (inclusive)</label><span class="clear-field"><input id="from" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="from" aria-label="Clear From timestamp" hidden>×</button></span></div><div><label for="to">To (exclusive)</label><span class="clear-field"><input id="to" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="to" aria-label="Clear To timestamp" hidden>×</button></span></div></div>
-                            </details>
+                        <label class="check-label"><input id="include-time" type="checkbox">Include time</label>
+                        <div class="date-fields" data-time-fields hidden>
+                            <label for="from-time">Start time (inclusive)<input id="from-time" type="time" step="1"></label>
+                            <label for="to-time">End time (exclusive)<input id="to-time" type="time" step="1"></label>
                         </div>
-                        <p class="resource-status" data-time-notice role="status"></p>
-                        <div class="popover-actions"><button type="button" data-cancel-range popovertarget="created-picker" popovertargetaction="hide">Cancel</button><button type="button" class="button-primary" data-use-range>Use range</button></div>
+                        <div class="date-fields">
+                            {% for bound, label in [('from', 'Start'), ('to', 'End')] %}
+                            <label data-occurrence-label="{{ bound }}" hidden>{{ label }} time occurs twice<select id="{{ bound }}-occurrence"><option value="">Choose occurrence</option><option value="0">First occurrence</option><option value="1">Second occurrence</option></select></label>
+                            {% endfor %}
+                        </div>
+                        <p class="resource-status" data-time-help>Start and end dates included. A blank date uses the server default.</p>
+                        <details class="exact-times"><summary>Advanced: exact timestamps</summary><p class="resource-status">Optional: paste a timestamp with Z or an offset. Up to 7 fractional digits are preserved.</p>
+                            <div class="date-fields"><div><label for="from">From (inclusive)</label><span class="clear-field"><input id="from" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="from" aria-label="Clear From timestamp" hidden>×</button></span></div><div><label for="to">To (exclusive)</label><span class="clear-field"><input id="to" type="text" maxlength="33" spellcheck="false"><button type="button" data-clear-exact="to" aria-label="Clear To timestamp" hidden>×</button></span></div></div>
+                        </details>
                     </div>
-                </fieldset>
+                    <p class="resource-status" data-time-notice role="status"></p>
+                    <div class="popover-actions"><button type="button" data-cancel-range popovertarget="created-picker" popovertargetaction="hide">Cancel</button><button type="button" class="button-primary" data-use-range>Use range</button></div>
+                </div>
                 <button type="button" data-recover-filters hidden>Reset invalid filters</button>
             </form>
         </section>

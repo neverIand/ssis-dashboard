@@ -86,6 +86,18 @@ test('only an unsearched, time-ascending first Errors page names the earliest re
   assert.match(dom.get('first-error-message').textContent, /^— Error 1:/);
 });
 
+test('the earliest-error line drops the message\'s "<source name>:" prefix and shows no dash for an empty rest', async t => {
+  for (const [message, expected] of [['Data Flow Task:Error: x', '— Error: x'], ['Data Flow Task:', ''],
+    ['Data Flow Task:(empty)', '— (empty)'], ['Other:Error: y', '— Other:Error: y']]) {
+    const dom = mounted(t, { events: params => eventPage([errorRow('1', { message })], params) });
+    await flush(); await flush();
+    assert.equal(dom.get('first-error').hidden, false, message);
+    assert.equal(dom.get('first-error-link').textContent, 'Data Flow Task › OLE DB Destination', message);
+    assert.equal(dom.get('first-error-message').textContent, expected, message);
+    dom.dispose();
+  }
+});
+
 test('a later qualifying page replaces the line, and executions without errors show none', async t => {
   let first = '1';
   const dom = mounted(t, { events: params => eventPage([errorRow(first)], params) });

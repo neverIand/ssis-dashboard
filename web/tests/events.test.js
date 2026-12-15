@@ -3,7 +3,7 @@ import test from 'node:test';
 import { ApiError } from '../src/api.js';
 import { createDetailLoader } from '../src/detail.js';
 import { createDisplay } from '../src/display.js';
-import { eventQuery, readEventPage } from '../src/events.js';
+import { eventMessage, eventQuery, readEventPage } from '../src/events.js';
 import { clippedText, codePointCount, observationText } from '../src/observation-page.js';
 import { mountDetail } from '../src/render-detail.js';
 import { detailDOM, detailResponse, runningDetailResponse } from './detail-fixture.js';
@@ -53,6 +53,18 @@ test('code-point counting and clipped previews match string iteration without bu
     const ok = units ? value.length <= max : spread(value).length <= max;
     assert.equal((() => { try { observationText(value, max, units); return true; } catch { return false; } })(), ok);
   }
+});
+
+test('the displayed event message drops only a leading "<source name>:" prefix', () => {
+  const shown = changes => eventMessage(eventRow('1', changes));
+  assert.equal(shown({ source_name: 'Probe', message: 'Probe:Validation has started.' }), 'Validation has started.');
+  assert.equal(shown({ source_name: 'Load', message: 'Load:Error: SSIS Error Code' }), 'Error: SSIS Error Code');
+  assert.equal(shown({ source_name: 'Probe', message: 'Beginning of package execution.' }), 'Beginning of package execution.');
+  assert.equal(shown({ source_name: 'Probe', message: 'ProbeWork:Start' }), 'ProbeWork:Start');
+  assert.equal(shown({ source_name: 'Probe', message: 'Probe:' }), '');
+  assert.equal(shown({ source_name: '', message: ':x' }), ':x');
+  assert.equal(shown({ source_name: null, message: 'a:b' }), 'a:b');
+  assert.equal(shown({ source_name: 'Probe', message: null }), null);
 });
 
 test('event DTO preserves precise IDs/time, literal NULL/empty text, unknown codes, truncation and coverage', () => {
@@ -214,7 +226,7 @@ test('keyed event rows keep literal text, expanded source/message and current fo
       { has_unidentified_events: true, availability: 'unknown' })) : pending.promise : Promise.resolve(response(resource)));
   await flush(); run.action('toggle'); await flush();
   const row = run.dom.eventBody.firstChild, message = row.children[2].children[1], source = row.children[1].children[1];
-  assert.match(row.textContent, /Truncated to 16384/); assert.match(run.dom.get('events-status').textContent, /no public numeric ID/);
+  assert.match(row.textContent, /The server returned the first 16384 characters\./); assert.match(run.dom.get('events-status').textContent, /no public numeric ID/);
   assert.match(run.dom.eventBody.children[1].textContent, /\(empty\)/);
   message.open = source.open = true; source.firstChild.focus();
   run.dom.get('detail-refresh').dispatchEvent(new Event('click')); await flush();
@@ -332,6 +344,28 @@ test('Copy writes the exact returned text and resets success feedback after two 
   assert.equal(timers[0].delay, 2000);
   timers[0].callback();
   assert.equal(copy.textContent, 'Copy');
+});
+
+test('the table shows a message without its "<source name>:" prefix while Copy writes the recorded text', async t => {
+  const written = [];
+  const recorded = 'Load:Error: SSIS Error Code DTS_E_OLEDBERROR.';
+  const dom = mountedFailure(t, { hash: '#events', events: params => eventPage([
+    errorRow('1', { source_name: 'Load', message: recorded }),
+    eventRow('2', { event_name: 'OnInformation', source_name: 'Probe', message: `Probe:${'x'.repeat(16378)}`, truncated: true })], params),
+    prepare: target => Object.assign(target.window, {
+    navigator: { clipboard: { writeText: async value => { written.push(value); } } },
+    setTimeout: () => 1, clearTimeout: () => {} }) });
+  await flush(); await flush();
+  const [error, information] = [...dom.eventBody.children].map(row => row.children[2]);
+  // Cells hold the preview, the full-message disclosure, the truncation note and Copy.
+  assert.equal(error.children[0].textContent, 'Error: SSIS Error Code DTS_E_OLEDBERROR.');
+  assert.equal(information.children[0].textContent, `${'x'.repeat(160)}…`);
+  assert.equal(information.children[1].children[1].textContent, 'x'.repeat(16378));
+  // The truncation note names the server's limit on the recorded message, not the shortened display length.
+  assert.match(information.children[2].textContent, /^The server returned the first 16384 characters\. Search includes the full message\.$/);
+  error.children[3].dispatchEvent(new Event('click')); await flush();
+  information.children[3].dispatchEvent(new Event('click')); await flush();
+  assert.deepEqual(written, [recorded, `Probe:${'x'.repeat(16378)}`]);
 });
 
 test('a rejected clipboard write reports failure for two seconds and leaves the message disclosure alone', async t => {

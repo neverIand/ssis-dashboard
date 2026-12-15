@@ -1,4 +1,4 @@
-import { eventQuery } from './events.js';
+import { eventMessage, eventQuery } from './events.js';
 import { clippedText } from './observation-page.js';
 import { mountSectionTable } from './section-table.js';
 import { requireNodes } from './mount-parts.js';
@@ -138,21 +138,22 @@ export function mountEvents(root, { metadata, actions }) {
       text(row.source, [item.source_name, item.subcomponent_name].filter(Boolean).join(' › '));
       row.source.hidden = !item.source_name && !item.subcomponent_name;
       // Error rows show the returned message in full inside a bounded, keyboard-scrollable region.
-      const whole = severity === 'error';
-      const clipped = item.message === null || whole ? null : clippedText(item.message, 160);
-      text(row.preview, clipped ?? literal(item.message));
+      const whole = severity === 'error', shown = eventMessage(item);
+      const clipped = shown === null || whole ? null : clippedText(shown, 160);
+      text(row.preview, clipped ?? literal(shown));
       row.preview.dataset.full = String(whole);
       for (const [key, value] of [['tabindex', '0'], ['role', 'region'], ['aria-label', 'Error message']]) {
         if (whole) row.preview.setAttribute(key, value); else row.preview.removeAttribute(key);
       }
-      text(row.full, literal(item.message));
+      text(row.full, literal(shown));
       row.copyText = item.message ?? '';
       if (row.copy) row.copy.hidden = severity === 'none' || item.message === null;
       row.message.hidden = whole || (clipped === null && !item.truncated);
       if (row.message.hidden) row.message.open = false;
       row.truncated.hidden = !item.truncated;
-      text(row.truncated,
-        item.truncated ? `Truncated to ${metadata.limits.max_text_characters} characters. Search includes the full message.` : '');
+      // The limit counts the recorded message, before the displayed text drops its "<source name>:" prefix.
+      text(row.truncated, item.truncated ? `The server returned the first ${metadata.limits.max_text_characters
+      } characters. Search includes the full message.` : '');
       for (const [key] of fields) text(row.values[key], literal(item[key]));
       return row;
     }

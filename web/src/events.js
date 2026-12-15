@@ -11,6 +11,13 @@ export function eventQuery(value, metadata) {
   return { ...query, kind: value.kind, q };
 }
 
+// SSIS stores messages as "<source name>:<text>". The source already has its own column, so the
+// displayed message drops that prefix; search and Copy keep the recorded message.
+export function eventMessage(row) {
+  const { message, source_name: source } = row;
+  return message !== null && source && message.startsWith(`${source}:`) ? message.slice(source.length + 1) : message;
+}
+
 export function readEventPage(response, executionId, query, metadata, display) {
   try {
     readObservationMeta(response, query, metadata, display);

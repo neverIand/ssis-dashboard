@@ -207,6 +207,16 @@ test('CSS keeps detail times intact, gates sticky headers by fit, and shares the
   await expectStyle(assert, sheet, '[data-execution-table] .time-cell', 'max-width', '11.5rem', wide);
   await expectStyle(assert, sheet, '[data-history-table] col:nth-child(1)', 'width', 'auto', wide);
   await expectStyle(assert, sheet, '[data-history-table] col:nth-child(6)', 'width', 'auto', wide);
+  // With only an empty-state row, the content-width columns keep their usual populated width instead of bunching.
+  // History sizes its columns through <col>, whose 1% outranks a cell width, so its rule names the columns.
+  for (const [table, column, widths] of [['execution', 'thead th', { 1: '3.8rem', 4: '9.7rem', 5: '4.6rem', 6: '5.4rem', 9: '6.3rem' }],
+    ['history', 'colgroup > col', { 2: '10.3rem', 3: '4.9rem', 4: '4.9rem', 5: '5.7rem', 7: '6rem' }]]) {
+    for (const [index, expected] of Object.entries(widths)) {
+      const selector = `[data-${table}-table]:has(> tbody > tr > .empty-state) > ${column}:nth-child(${index})`;
+      await expectStyle(assert, sheet, selector, 'width', expected, wide);
+      assert.equal(await sheet.get(selector, 'width', mid), undefined, 'only wide screens size the empty columns');
+    }
+  }
   // No media query of any width or feature changes the observation tables or shared detail-table columns; their
   // widths are global. Only the History table's own columns and cells change, and only in the wide query.
   const wideQuery = sheet.rules.find(rule => rule.selectors.some(({ text }) => text.startsWith('[data-history-table] col'))
@@ -267,7 +277,7 @@ test('Overview sorts in run column order and History has a separate trailing Sta
     .map(match => match[1]),
     ['Execution', 'Created', 'Started', 'Ended', 'Duration', 'Estimate', 'Status']);
   assert.match(history, /<colgroup>(<col>){7}<\/colgroup>/);
-  assert.match(history, /<td colspan="7">/);
+  assert.match(history, /<td class="empty-state" colspan="7">/);
 });
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');

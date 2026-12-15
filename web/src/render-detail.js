@@ -5,6 +5,7 @@ import { readOverviewReturn, readDetailFragment, detailFragment, detailTabs } fr
 import { mountDetailTabs } from './detail-tabs.js';
 import { mountObservationTable } from './render-observations.js';
 import { mountEvents } from './render-events.js';
+import { eventMessage } from './events.js';
 import { mountParameters, mountOverrides } from './render-values.js';
 import { mountHistory } from './render-history.js';
 import { clippedText } from './observation-page.js';
@@ -153,11 +154,11 @@ export function mountDetail(root, { api, metadata, executionId, appBase, monoton
         inspected.add(page);
         if (query.kind === 'errors' && query.q === null && query.sort === 'message_time' && query.direction === 'asc'
             && events.pageNumber === 1) {
-          const row = page.meta.has_unidentified_events ? null : page.data[0] ?? null;
+          const row = page.meta.has_unidentified_events ? null : page.data[0] ?? null, shown = row && eventMessage(row);
           // Array.from copies the clipped text, so the excerpt does not keep the full message string alive.
           earliestError = row && {
             label: [row.source_name, row.subcomponent_name].filter(Boolean).join(' › ') || row.event_name || 'Error',
-            excerpt: row.message === null ? '' : Array.from(`— ${clippedText(row.message, 200) ?? row.message}`).join('') };
+            excerpt: shown ? Array.from(`— ${clippedText(shown, 200) ?? shown}`).join('') : '' };
         }
       }
       if (!firstError) return;
