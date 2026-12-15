@@ -1,4 +1,4 @@
-<img src="web/src/favicon.svg" alt="" width="64" height="64">
+<p align="center"><img src="web/src/favicon.svg" alt="" width="160" height="160"></p>
 
 ssis-dashboard-next v 0.6.8 Beta
 =========================================
